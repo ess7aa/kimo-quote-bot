@@ -1,5 +1,5 @@
 {
- "tgOffset": 444600500,
+ "tgOffset": 444600504,
  "days": {
   "2026-12-31": [
    1798707000000,
@@ -38,17 +38,57 @@
    "status": "pending",
    "created": 1798743794689,
    "msgId": 5
+  },
+  {
+   "id": "dy98yasf",
+   "at": 1798796220000,
+   "data": {
+    "query": "how long until I",
+    "suggestions": [
+     "finally feel ready",
+     "stop starting over",
+     "see any results",
+     "become who I see"
+    ],
+    "answer": "Did you mean: how far have I already come?"
+   },
+   "text": "how long until I Did you mean: how far have I already come?",
+   "ar": "كم بقي من الوقت حتى…\n…أشعر أخيرًا أنني جاهز\n…أتوقف عن البدء من جديد\n…أرى أي نتيجة\n…أصبح الشخص الذي أتخيله\nهل تقصد: كم قطعتُ من الطريق حتى الآن؟",
+   "caption": "Some roads only look long when you forget to look back. 🌊\nTake your time tonight, you're still moving. 🌙\n#KimoSounds #DeepHouse #MelodicHouse #AfroHouse #Patience",
+   "design": "search",
+   "seed": 678627296,
+   "status": "scheduled",
+   "created": 1798745954684,
+   "msgId": 9,
+   "askTime": true,
+   "zernioId": "6b36af8f31f4ba8825996416",
+   "postAt": 1798747200000
   }
  ],
  "history": [
   "Your wounds are not a *ceiling.*\nThey are the crack where the light\ngets in *slowly.*",
-  "The sea never asks the moon for *permission* to *rise.*\nNeither should you."
+  "The sea never asks the moon for *permission* to *rise.*\nNeither should you.",
+  "how long until I Did you mean: how far have I already come?"
  ],
  "designs": [
   "drive",
   "arch"
  ],
  "concepts": [],
- "deck": [],
- "menu": "create:🎨 تصميم جديد كلياً (يمكنك كتابة فكرة بعده)|designs:🗂 اختر تصميماً من القائمة|idea:💡 مقولة عن موضوع تكتبه بعده|new:✨ بطاقة جديدة الآن|pending:🕓 البطاقات التي تنتظر موافقتك|approve:✅ وافق على كل البطاقات المنتظرة|status:📅 مواعيد اليوم|pause:⏸ أوقف البطاقات اليومية|resume:▶️ أعد البطاقات اليومية|help:❓ شرح الأوامر"
+ "deck": [
+  "waves",
+  "drive",
+  "vinyl",
+  "receipt",
+  "dunes",
+  "newspaper",
+  "eq",
+  "arch",
+  "lockscreen",
+  "battery",
+  "editorial",
+  "moon"
+ ],
+ "menu": "create:🎨 تصميم جديد كلياً (يمكنك كتابة فكرة بعده)|designs:🗂 اختر تصميماً من القائمة|idea:💡 مقولة عن موضوع تكتبه بعده|new:✨ بطاقة جديدة الآن|pending:🕓 البطاقات التي تنتظر موافقتك|approve:✅ وافق على كل البطاقات المنتظرة|status:📅 مواعيد اليوم|pause:⏸ أوقف البطاقات اليومية|resume:▶️ أعد البطاقات اليومية|help:❓ شرح الأوامر",
+ "fbAccount": "6b1f2a67df46c25c05092122"
 }
