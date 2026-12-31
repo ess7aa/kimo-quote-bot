@@ -21,7 +21,7 @@ const CHAT = env("TELEGRAM_CHAT_ID");
 const ZERNIO = env("ZERNIO_API", "https://zernio.com/api/v1");
 const ZERNIO_V2 = env("ZERNIO_API_V2", "https://api.zernio.com/v2");
 const ZKEY = env("ZERNIO_API_KEY");
-const MODEL = env("CLAUDE_MODEL", "claude-haiku-5-5");
+const MODEL = env("CLAUDE_MODEL") || "claude-haiku-5-5";
 const TZ = "Africa/Casablanca";
 const NOW = Number(env("BOT_NOW")) || Date.now();
 
@@ -83,8 +83,30 @@ const say = (text, extra = {}) => tg("sendMessage", { chat_id: CHAT, text, ...ex
 const plain = (t) => t.replace(/\*/g, "");
 const buttons = (id) => ({ inline_keyboard: [
   [{ text: "✅ موافق", callback_data: `ok:${id}` }, { text: "❌ رفض", callback_data: `no:${id}` }],
+  [{ text: "⏰ أختار أنا وقت النشر", callback_data: `time:${id}` }],
   [{ text: "🎨 نفس المقولة بتصميم آخر", callback_data: `art:${id}` }],
 ] });
+/** Times to choose from: now, the next hours of today, and 3 times tomorrow. */
+function timeButtons(id) {
+  const rows = [[{ text: "🚀 الآن", callback_data: `at:${id}:0` }]];
+  const today = dayKey(NOW), tomorrow = dayKey(NOW + 24 * HOUR);
+  const opts = [];
+  for (let h = parts(NOW).h + 1; h <= 23 && opts.length < 8; h++) opts.push({ text: `اليوم ${String(h).padStart(2, "0")}:00`, at: localTime(today, `${h}:00`) });
+  for (const t of ["09:00", "13:00", "20:00"]) opts.push({ text: `غداً ${t}`, at: localTime(tomorrow, t) });
+  for (let i = 0; i < opts.length; i += 3) rows.push(opts.slice(i, i + 3).map((o) => ({ text: o.text, callback_data: `at:${id}:${Math.round(o.at / MIN)}` })));
+  rows.push([{ text: "↩️ رجوع", callback_data: `back:${id}` }]);
+  return { inline_keyboard: rows };
+}
+/** "21:45", "غدا 10:30", "٢١:٤٥" -> epoch ms (a time already passed today = tomorrow). */
+function parseTime(text) {
+  const t = text.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).trim();
+  const m = t.match(/^(غدا|غداً|بكرة|tomorrow)?\s*(\d{1,2})(?:[:.h،,](\d{2}))?$/i);
+  if (!m || +m[2] > 23 || +(m[3] ?? 0) > 59) return null;
+  const hm = `${m[2]}:${m[3] ?? "00"}`;
+  let at = localTime(dayKey(m[1] ? NOW + 24 * HOUR : NOW), hm);
+  if (at <= NOW) at = localTime(dayKey(NOW + 24 * HOUR), hm);
+  return at;
+}
 function cardCaption(c, note = "") {
   const n = (state.days[dayKey(c.at)] ?? []).indexOf(c.at) + 1;
   return [
@@ -124,7 +146,7 @@ function tooClose(text) {
 const SYSTEM = `You write short original quotes for the Facebook page of Kimo Sounds, an independent Moroccan producer of deep house, melodic house and afro house (chill night-drive music with a North African touch). His songs talk about patience, resilience, rising slowly and trusting yourself.
 
 A great Kimo Sounds quote:
-- is ORIGINAL (never a famous quote, never a known lyric, never a cliché like "everything happens for a reason"),
+- is ORIGINAL: never a famous quote, a known lyric or a rewording of one (no "the crack where the light gets in", no "the wound is where the light enters", no "everything happens for a reason"),
 - is in simple, beautiful English that a non-native speaker understands at once,
 - has one clear image (the sea, the road at night, the moon, the desert, a song, a heartbeat, dawn...) and one true feeling,
 - is 8 to 24 words, at most 3 short lines (use \\n between lines),
@@ -151,12 +173,16 @@ async function newQuote() {
     },
   };
   for (let attempt = 0; attempt < 3; attempt++) {
-    const res = await client.messages.create({
-      model: MODEL, max_tokens: 2000, system: SYSTEM,
+    // Sonnet / Opus: on a rare safety refusal the server retries on a fallback model
+    const extra = MODEL.includes("haiku") ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
+    const api = MODEL.includes("haiku") ? client.messages : client.beta.messages;
+    const res = await api.create({
+      ...extra, model: MODEL, max_tokens: 4000, system: SYSTEM,
       output_config: { effort: "low", format: { type: "json_schema", schema } },
       messages: [{ role: "user", content:
         `Theme for today: ${theme}.\n\nThe artist's own lines, for the voice and level (do not copy them):\n${examples}\n\nAlready posted or refused (never repeat or rephrase these):\n${used}` }],
     });
+    console.log(`Claude ${res.model}: ${res.usage?.input_tokens} in, ${res.usage?.output_tokens} out`);
     if (res.stop_reason !== "end_turn") continue; // refusal or cut off: ask again
     let out;
     try { out = JSON.parse(res.content.find((b) => b.type === "text")?.text ?? ""); } catch { continue; }
@@ -225,10 +251,10 @@ async function uploadImage(jpeg) {
   return url;
 }
 
-async function schedule(c) {
+async function schedule(c, chosen) {
   const accountId = await facebookAccount();
   const url = await uploadImage(await renderCard(c.design, c.text, c.seed));
-  const at = Math.max(c.at, NOW + 3 * MIN);
+  const at = Math.max(chosen ?? c.at, NOW + 3 * MIN);
   const timing = at > NOW + 5 * MIN ? { scheduledFor: new Date(at).toISOString() } : { publishNow: true };
   const body = { content: c.caption, mediaItems: [{ type: "image", url }], timezone: TZ, ...timing, platforms: [{ platform: "facebook", accountId }] };
   let r = await zfetch("POST", `${ZERNIO_V2}/posts`, body, `kimo-quote-${c.id}`);
@@ -245,9 +271,11 @@ async function onButton(q) {
   const c = state.cards.find((x) => x.id === id);
   const answer = (text) => tg("answerCallbackQuery", { callback_query_id: q.id, text }).catch(() => {});
   if (!c || c.status !== "pending") return answer("هذه البطاقة لم تعد تنتظر.");
-  if (act === "ok") {
+  if (act === "ok" || act === "at") {
+    const mins = Number(String(q.data).split(":")[2]);
+    const chosen = act === "at" ? (mins ? mins * MIN : NOW) : undefined;
     try {
-      await schedule(c);
+      await schedule(c, chosen);
       c.status = "scheduled"; save();
       await closeCard(c, `✅ مُوافَق عليها · تُنشر على فيسبوك ${c.postAt <= NOW ? "الآن" : when(c.postAt)}`);
       await answer("تمت الجدولة ✅");
@@ -260,6 +288,13 @@ async function onButton(q) {
     await closeCard(c, "❌ مرفوضة · هذه مقولة جديدة 👇");
     await answer("حسناً، مقولة جديدة في الطريق");
     if (c.at + LATE_OK > NOW) await makeCard(c.at);
+  } else if (act === "time") {
+    c.askTime = true; save();
+    await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: timeButtons(c.id) });
+    await answer("اختر وقتاً، أو اكتبه كرد على البطاقة مثل 21:45 أو غدا 10:30");
+  } else if (act === "back") {
+    await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: buttons(c.id) });
+    await answer("");
   } else if (act === "art") {
     await answer("تصميم جديد في الطريق 🎨");
     await tg("deleteMessage", { chat_id: CHAT, message_id: c.msgId }).catch(() => closeCard(c, "🎨 تم تغيير التصميم 👇"));
@@ -270,12 +305,27 @@ async function onButton(q) {
 
 async function onMessage(m) {
   const t = (m.text ?? "").trim();
+  const at = parseTime(t);
+  if (at) {
+    const replyTo = m.reply_to_message?.message_id;
+    const c = state.cards.find((x) => x.status === "pending" && replyTo && x.msgId === replyTo)
+      ?? [...state.cards].reverse().find((x) => x.status === "pending" && x.askTime);
+    if (!c) return say("اكتب الوقت كرد على البطاقة (اضغط عليها مطولاً ← Reply)، مثل 21:45");
+    try {
+      await schedule(c, at);
+      c.status = "scheduled"; save();
+      await closeCard(c, `✅ مُوافَق عليها · تُنشر على فيسبوك ${c.postAt <= NOW ? "الآن" : when(c.postAt)}`);
+      await say(`✅ تمت الجدولة: ${when(c.postAt)}`);
+    } catch (e) { await say(`⚠️ لم أستطع جدولة البطاقة: ${e.message}`); }
+    return;
+  }
   if (t.startsWith("/status")) {
     const key = dayKey(NOW);
     const lines = (state.days[key] ?? []).map((at, i) => {
       const c = [...state.cards].reverse().find((x) => x.at === at && x.status !== "rejected");
+      const t = c?.postAt && c.postAt !== at ? ` → ${when(c.postAt)}` : "";
       const st = !c ? "⏳ لم تُرسل بعد" : c.status === "pending" ? "🕓 تنتظر موافقتك" : c.status === "scheduled" ? "✅ مجدولة" : c.status === "expired" ? "⌛ انتهى وقتها" : c.status;
-      return `${i + 1}. ${hhmm(at)} · ${st}`;
+      return `${i + 1}. ${hhmm(at)} · ${st}${t}`;
     });
     await say(`📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}`);
   } else if (t.startsWith("/new")) {
