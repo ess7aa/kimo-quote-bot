@@ -78,12 +78,23 @@ function libFree() {
   const busy = new Set(state.cards.filter((c) => c.lib && (c.status === "pending" || c.status === "scheduled")).map((c) => c.lib));
   return fs.existsSync(LIBRARY) ? fs.readdirSync(LIBRARY).filter((f) => f.endsWith(".bin")).map((f) => f.slice(0, -4)).filter((id) => !busy.has(id)) : [];
 }
+// the file name starts with the group: library/<group>-<id>.bin (the first ones have no group)
+const GROUPS = { morning: "🌅 صباح", music: "🎵 موسيقى", nature: "🌿 طبيعة وسفر", evening: "🏠 بيت ومساء", mix: "✨ منوّعة" };
+const groupOf = (id) => (id.includes("-") ? id.split("-")[0] : "mix");
+function libText() {
+  const n = {}, ids = libFree();
+  for (const id of ids) n[groupOf(id)] = (n[groupOf(id)] ?? 0) + 1;
+  return [`🗃 تصاميم جاهزة: ${ids.length}`, ...Object.keys(GROUPS).filter((g) => n[g]).map((g) => `${GROUPS[g]}: ${n[g]}`)].join("\n");
+}
 /** A ready design that suits the hour: no "tonight" in the morning, no "good morning" in the evening. */
 function fromLibrary(at) {
   const wrong = isMorning(at) ? /tonight|night|moon|3 a\.m|stars|dream|sleep/i : /morning/i;
-  for (const id of libFree().sort(() => Math.random() - 0.5)) {
+  const not = isMorning(at) ? "evening" : "morning";
+  // a different group than the card before, when there is one
+  const same = (id) => (groupOf(id) === state.lastGroup ? 1 : 0);
+  for (const id of libFree().filter((x) => groupOf(x) !== not).map((x) => [x, same(x) + Math.random()]).sort((a, b) => a[1] - b[1]).map((x) => x[0])) {
     const d = libRead(id);
-    if (d && !wrong.test(d.text)) return { lib: id, text: d.text, ar: d.ar, caption: d.caption };
+    if (d && !wrong.test(d.text)) { state.lastGroup = groupOf(id); return { lib: id, text: d.text, ar: d.ar, caption: d.caption }; }
   }
   return null;
 }
@@ -386,7 +397,7 @@ function statusText() {
     const st = !c ? (isAuto(at) ? "🤖 تلقائي" : "⏳ لم تُرسل بعد") : c.status === "pending" ? (c.auto ? "🤖 تُنشر تلقائياً" : "🕓 تنتظر موافقتك") : c.status === "scheduled" ? "✅ مجدولة" : c.status === "expired" ? "⌛ انتهى وقتها" : c.status;
     return `${i + 1}. ${hhmm(at)} · ${st}${t}`;
   });
-  return `📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}\n\n🗃 تصاميم جاهزة: ${libFree().length}`;
+  return `📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}\n\n${libText()}`;
 }
 
 async function onMessage(m) {

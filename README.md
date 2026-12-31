@@ -4,7 +4,7 @@ Every day it writes 4 new quotes, draws each one as a card (13 designs: 8 quote 
 
 Times (Morocco): two between 06:00 and 08:00, posted without asking (`/auto` turns this off; the cards are shown the evening before), one between 18:00–20:00 and one between 20:30–22:30 after a yes. A different minute every day.
 
-`library/` holds ready designs. They and the memory of the bot are sealed (`src/vault.js`), because this repository is public. A design is deleted after it is posted or refused. Fonts: Google Fonts (OFL / Apache 2.0).
+`library/` holds ready designs. They and the memory of the bot are sealed (`src/vault.js`), because this repository is public. Files are named `<group>-<id>.bin` (morning, music, nature, evening). A design is deleted after it is posted or refused. Fonts: Google Fonts (OFL / Apache 2.0).
 
 Secrets (Settings → Secrets and variables → Actions): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY`, `ZERNIO_API_KEY`.
 
