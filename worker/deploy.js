@@ -52,12 +52,12 @@ console.log("Code is on Cloudflare.");
 
 // a new address needs a moment before it answers
 const url = process.env.WORKER_URL || `https://kimo-bot.${sub}.workers.dev`;
-let up = false;
-for (let i = 0; i < 36 && !up; i++) {
-  up = await fetch(url, { signal: AbortSignal.timeout(5000) }).then(async (r) => r.ok && (await r.text()) === "ok").catch(() => false);
+let up = false, why = "";
+for (let i = 0; i < 18 && !up; i++) {
+  up = await fetch(url, { signal: AbortSignal.timeout(5000) }).then(async (r) => { const t = await r.text(); why = `HTTP ${r.status} ${t.match(/error code: \d+/i)?.[0] ?? t.match(/<title>([^<]*)/)?.[1] ?? ""}`; return r.ok && t === "ok"; }).catch((e) => { why = e.cause?.code || e.name; return false; });
   if (!up) await new Promise((r) => setTimeout(r, 5000));
 }
-if (!up) stop("The Cloudflare address does not answer yet: run this workflow again in a few minutes.");
+if (!up) stop(`The Cloudflare address does not answer yet (${why}): run this workflow again in a few minutes.`);
 
 // can the GitHub key start the bot? (it waits for this workflow to finish)
 const run = await fetch(`${process.env.GH_API || "https://api.github.com"}/repos/${process.env.GITHUB_REPOSITORY}/actions/workflows/bot.yml/dispatches`, {
