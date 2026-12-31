@@ -288,7 +288,7 @@ async function onMessage(m) {
 
 // ───────── one run ─────────
 async function main() {
-  if (!env("TELEGRAM_BOT_TOKEN")) throw new Error("TELEGRAM_BOT_TOKEN is missing");
+  if (!env("TELEGRAM_BOT_TOKEN")) { console.log("Waiting: add the TELEGRAM_BOT_TOKEN secret."); return; }
   const updates = await tg("getUpdates", { offset: state.tgOffset, timeout: 0, allowed_updates: ["message", "callback_query"] });
   if (updates.length) { state.tgOffset = updates[updates.length - 1].update_id + 1; save(); }
 
