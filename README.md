@@ -1,1 +1,11 @@
-# kimo-quote-bot
+# Kimo Sounds · Quote bot
+
+Every day it writes 4 new quotes, draws each one as a card (8 designs, never the same twice) and sends it to Telegram before its time. ✅ schedules it on the Facebook page (through Zernio), ❌ sends a new quote, 🎨 draws the same quote with another design. The Arabic meaning is shown in Telegram only.
+
+Times (Morocco): one between 08:00–10:00, 11:00–13:00, 18:00–20:00 and 20:30–22:30, a different minute every day.
+
+Secrets (Settings → Secrets and variables → Actions): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY`, `ZERNIO_API_KEY`.
+
+Telegram commands: `/status` today's posts, `/new` the next card now.
+
+Look at the designs: `npm ci && npm run preview` (pictures in `preview/`).

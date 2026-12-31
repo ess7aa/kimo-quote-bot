@@ -1,0 +1,13 @@
+{
+  "name": "kimo-quote-bot",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bot": "node src/bot.js",
+    "preview": "node src/preview.js"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.25.0",
+    "@napi-rs/canvas": "^1.2.1"
+  }
+}

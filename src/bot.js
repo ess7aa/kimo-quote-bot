@@ -1,0 +1,336 @@
+// Kimo Sounds quote bot. Runs every few minutes on GitHub Actions:
+//  1. reads the buttons pressed in Telegram (approve / reject / other design),
+//  2. plans 4 Facebook posts a day at changing times (Morocco time),
+//  3. before each time, writes a new quote with Claude, draws a card and sends it to Telegram,
+//  4. an approved card is scheduled on the Facebook page through Zernio.
+// Everything it remembers is in data/state.json (committed back by the workflow).
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import Anthropic from "@anthropic-ai/sdk";
+import { DESIGN_NAMES } from "./designs.js";
+import { renderCard } from "./render.js";
+
+const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+const STATE_FILE = path.join(ROOT, "data", "state.json");
+const EXAMPLES = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "examples.json"), "utf8"));
+
+const env = (k, d = "") => (process.env[k] ?? d).trim();
+const TG = `${env("TG_API", "https://api.telegram.org")}/bot${env("TELEGRAM_BOT_TOKEN")}`;
+const CHAT = env("TELEGRAM_CHAT_ID");
+const ZERNIO = env("ZERNIO_API", "https://zernio.com/api/v1");
+const ZERNIO_V2 = env("ZERNIO_API_V2", "https://api.zernio.com/v2");
+const ZKEY = env("ZERNIO_API_KEY");
+const MODEL = env("CLAUDE_MODEL", "claude-haiku-5-5");
+const TZ = "Africa/Casablanca";
+const NOW = Number(env("BOT_NOW")) || Date.now();
+
+const MIN = 60_000, HOUR = 60 * MIN;
+const LEAD = 3 * HOUR;        // the card is sent about 3 hours before its time
+const LATE_OK = 6 * HOUR;     // approved up to 6 hours late: posted right away
+// Best windows for a world audience of chill / deep house (Morocco time): 2 in the morning, 2 in the evening.
+const WINDOWS = [["08:00", "10:00"], ["11:00", "13:00"], ["18:00", "20:00"], ["20:30", "22:30"]];
+const THEMES = ["patience", "rising slowly", "night drives", "the sea", "the moon", "healing", "self-trust", "silence",
+  "music as medicine", "the long road", "starting again", "quiet strength", "letting go", "home", "the desert", "time"];
+
+// ───────── state ─────────
+const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, "utf8")) : {};
+state.tgOffset ??= 0;
+state.days ??= {};      // "2027-01-05": [epoch ms of the 4 slots]
+state.cards ??= [];     // every card sent, newest last
+state.history ??= [];   // every quote ever sent (never repeated)
+state.designs ??= [];   // last designs used
+let changed = false;
+const save = () => { changed = true; };
+
+// ───────── time (Morocco) ─────────
+const fmt = (opts) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hourCycle: "h23", ...opts });
+function parts(ms) {
+  const p = Object.fromEntries(fmt({ year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
+  return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute };
+}
+const dayKey = (ms) => { const p = parts(ms); return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`; };
+/** Epoch ms of a Morocco wall-clock time. */
+function localTime(key, hhmm) {
+  const [y, m, d] = key.split("-").map(Number);
+  const [h, mi] = hhmm.split(":").map(Number);
+  let t = Date.UTC(y, m - 1, d, h, mi);
+  for (let i = 0; i < 2; i++) { const p = parts(t); t += Date.UTC(y, m - 1, d, h, mi) - Date.UTC(p.y, p.m - 1, p.d, p.h, p.min); }
+  return t;
+}
+const hhmm = (ms) => { const p = parts(ms); return `${String(p.h).padStart(2, "0")}:${String(p.min).padStart(2, "0")}`; };
+const dayName = (ms) => new Intl.DateTimeFormat("ar-u-nu-latn", { timeZone: TZ, weekday: "long" }).format(new Date(ms));
+const when = (ms) => `${dayName(ms)} ${hhmm(ms)}`;
+
+function planDay(key) {
+  if (state.days[key]) return;
+  state.days[key] = WINDOWS.map(([a, b]) => {
+    const from = localTime(key, a), to = localTime(key, b);
+    return Math.round((from + Math.random() * (to - from)) / MIN) * MIN;
+  });
+  save();
+}
+
+// ───────── Telegram ─────────
+async function tg(method, body, form) {
+  const res = await fetch(`${TG}/${method}`, form ? { method: "POST", body: form } : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body ?? {}) });
+  const data = await res.json().catch(() => ({}));
+  if (!data.ok) throw new Error(`Telegram ${method}: ${data.description || res.status}`);
+  return data.result;
+}
+const say = (text, extra = {}) => tg("sendMessage", { chat_id: CHAT, text, ...extra });
+
+const plain = (t) => t.replace(/\*/g, "");
+const buttons = (id) => ({ inline_keyboard: [
+  [{ text: "✅ موافق", callback_data: `ok:${id}` }, { text: "❌ رفض", callback_data: `no:${id}` }],
+  [{ text: "🎨 نفس المقولة بتصميم آخر", callback_data: `art:${id}` }],
+] });
+function cardCaption(c, note = "") {
+  const n = (state.days[dayKey(c.at)] ?? []).indexOf(c.at) + 1;
+  return [
+    note || `🗓 ${when(c.at)}${n ? ` · المنشور ${n} من 4` : ""}`,
+    "", plain(c.text), "", `🔤 المعنى: ${c.ar}`, "", "📝 النص الذي سيُنشر:", c.caption,
+  ].join("\n").slice(0, 1024);
+}
+async function sendCard(c) {
+  const img = await renderCard(c.design, c.text, c.seed);
+  const form = new FormData();
+  form.append("chat_id", CHAT);
+  form.append("caption", cardCaption(c));
+  form.append("reply_markup", JSON.stringify(buttons(c.id)));
+  form.append("photo", new Blob([img], { type: "image/jpeg" }), "card.jpg");
+  const msg = await tg("sendPhoto", null, form);
+  c.msgId = msg.message_id;
+  save();
+}
+/** Changes the text under a card and takes its buttons away. */
+async function closeCard(c, note) {
+  if (!c.msgId) return;
+  await tg("editMessageCaption", { chat_id: CHAT, message_id: c.msgId, caption: cardCaption(c, note), reply_markup: { inline_keyboard: [] } }).catch(() => {});
+}
+
+// ───────── a new quote (Claude) ─────────
+const norm = (t) => plain(t).toLowerCase().replace(/[^a-z' ]+/g, " ").split(/\s+/).filter((w) => w.length > 2);
+function tooClose(text) {
+  const a = new Set(norm(text));
+  const start = norm(text).slice(0, 4).join(" ");
+  return [...state.history, ...EXAMPLES.map((e) => e.text)].some((old) => {
+    const b = new Set(norm(old));
+    const same = [...a].filter((w) => b.has(w)).length;
+    return same / Math.max(1, Math.min(a.size, b.size)) >= 0.6 || (start && norm(old).slice(0, 4).join(" ") === start);
+  });
+}
+
+const SYSTEM = `You write short original quotes for the Facebook page of Kimo Sounds, an independent Moroccan producer of deep house, melodic house and afro house (chill night-drive music with a North African touch). His songs talk about patience, resilience, rising slowly and trusting yourself.
+
+A great Kimo Sounds quote:
+- is ORIGINAL (never a famous quote, never a known lyric, never a cliché like "everything happens for a reason"),
+- is in simple, beautiful English that a non-native speaker understands at once,
+- has one clear image (the sea, the road at night, the moon, the desert, a song, a heartbeat, dawn...) and one true feeling,
+- is 8 to 24 words, at most 3 short lines (use \\n between lines),
+- has a turn at the end that makes people stop and save it,
+- marks 1 to 3 key words with *stars* (they are drawn in gold script), never a whole line.
+
+For each quote also give:
+- "ar": its meaning in natural Arabic (for the artist only),
+- "caption": the Facebook text: one short warm line in English (not the quote again), an optional question to invite comments, then 3 to 5 hashtags on the last line, always including #KimoSounds.
+
+Return 3 different candidates and the index (0-2) of the most beautiful one in "best".`;
+
+async function newQuote() {
+  const client = new Anthropic({ apiKey: env("ANTHROPIC_API_KEY"), maxRetries: 2 });
+  const theme = THEMES[Math.floor(Math.random() * THEMES.length)];
+  const examples = [...EXAMPLES].sort(() => Math.random() - 0.5).slice(0, 10).map((e) => `- ${e.text.replace(/\n+/g, " / ")}`).join("\n");
+  const used = state.history.slice(-150).map((t) => `- ${plain(t).replace(/\n+/g, " / ")}`).join("\n") || "(none yet)";
+  const schema = {
+    type: "object", additionalProperties: false, required: ["candidates", "best"],
+    properties: {
+      best: { type: "integer" },
+      candidates: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "ar", "caption"],
+        properties: { text: { type: "string" }, ar: { type: "string" }, caption: { type: "string" } } } },
+    },
+  };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const res = await client.messages.create({
+      model: MODEL, max_tokens: 2000, system: SYSTEM,
+      output_config: { effort: "low", format: { type: "json_schema", schema } },
+      messages: [{ role: "user", content:
+        `Theme for today: ${theme}.\n\nThe artist's own lines, for the voice and level (do not copy them):\n${examples}\n\nAlready posted or refused (never repeat or rephrase these):\n${used}` }],
+    });
+    if (res.stop_reason !== "end_turn") continue; // refusal or cut off: ask again
+    let out;
+    try { out = JSON.parse(res.content.find((b) => b.type === "text")?.text ?? ""); } catch { continue; }
+    const list = out.candidates ?? [];
+    const order = [list[out.best], ...list].filter(Boolean);
+    const pick = order.find((q) => q.text?.includes("*") && q.text.length <= 220 && !tooClose(q.text));
+    if (pick) return { text: pick.text.trim(), ar: pick.ar.trim(), caption: pick.caption.trim() };
+  }
+  throw new Error("Claude did not give a new quote");
+}
+
+/** A design not used in the last 4 cards. */
+function nextDesign(not) {
+  const recent = new Set([...state.designs.slice(-4), not]);
+  const free = DESIGN_NAMES.filter((d) => !recent.has(d));
+  const d = free[Math.floor(Math.random() * free.length)] ?? DESIGN_NAMES[0];
+  state.designs = [...state.designs, d].slice(-12);
+  return d;
+}
+
+async function makeCard(at) {
+  const q = await newQuote();
+  const c = { id: Math.random().toString(36).slice(2, 10), at, ...q, design: nextDesign(), seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW };
+  state.cards.push(c);
+  state.history.push(c.text);
+  save();
+  await sendCard(c);
+  return c;
+}
+
+// ───────── Zernio (Facebook) ─────────
+async function zfetch(method, url, json, idem) {
+  const res = await fetch(url, { method, headers: { Authorization: `Bearer ${ZKEY}`, "content-type": "application/json", ...(idem ? { "Idempotency-Key": idem, "x-request-id": idem } : {}) }, body: json ? JSON.stringify(json) : undefined });
+  const data = await res.json().catch(() => ({}));
+  return { status: res.status, data };
+}
+const v2Missing = (s) => [400, 404, 405, 410, 415, 422, 501].includes(s);
+const zErr = (r) => new Error(`Zernio: ${r.data?.error?.message || r.data?.error || r.data?.message || `HTTP ${r.status}`}`);
+
+async function facebookAccount() {
+  if (env("ZERNIO_FB_ACCOUNT")) return env("ZERNIO_FB_ACCOUNT");
+  if (state.fbAccount) return state.fbAccount;
+  const r = await zfetch("GET", `${ZERNIO}/accounts`);
+  if (r.status >= 400) throw zErr(r);
+  const fb = (r.data.accounts ?? []).find((a) => a.platform === "facebook" && a.isActive !== false);
+  if (!fb) throw new Error("Zernio: no Facebook page is connected.");
+  state.fbAccount = fb._id; save();
+  return fb._id;
+}
+
+async function uploadImage(jpeg) {
+  const meta = { filename: "kimo-quote.jpg", contentType: "image/jpeg", size: jpeg.length };
+  let r = await zfetch("POST", `${ZERNIO_V2}/media/uploads`, meta, `up-${Date.now()}`);
+  let put, url, done;
+  if (r.status < 300 && r.data.uploadUrl) {
+    put = r.data.uploadUrl; url = r.data.url;
+    done = () => zfetch("POST", `${ZERNIO_V2}/media/uploads/${encodeURIComponent(r.data.id)}/complete`, {}, `done-${r.data.id}`);
+  } else {
+    r = await zfetch("POST", `${ZERNIO}/media/presign`, meta);
+    if (r.status >= 300 || !r.data.uploadUrl) throw zErr(r);
+    put = r.data.uploadUrl; url = r.data.publicUrl; done = async () => {};
+  }
+  const up = await fetch(put, { method: "PUT", headers: { "content-type": "image/jpeg" }, body: jpeg });
+  if (!up.ok) throw new Error(`Upload failed (HTTP ${up.status})`);
+  await done().catch(() => {});
+  return url;
+}
+
+async function schedule(c) {
+  const accountId = await facebookAccount();
+  const url = await uploadImage(await renderCard(c.design, c.text, c.seed));
+  const at = Math.max(c.at, NOW + 3 * MIN);
+  const timing = at > NOW + 5 * MIN ? { scheduledFor: new Date(at).toISOString() } : { publishNow: true };
+  const body = { content: c.caption, mediaItems: [{ type: "image", url }], timezone: TZ, ...timing, platforms: [{ platform: "facebook", accountId }] };
+  let r = await zfetch("POST", `${ZERNIO_V2}/posts`, body, `kimo-quote-${c.id}`);
+  if (r.status >= 300 && v2Missing(r.status)) r = await zfetch("POST", `${ZERNIO}/posts`, body, `kimo-quote-${c.id}`);
+  if (r.status >= 300) throw zErr(r);
+  const p = r.data.post ?? r.data.data ?? r.data;
+  c.zernioId = p?.id ?? p?._id;
+  c.postAt = timing.publishNow ? NOW : at;
+}
+
+// ───────── buttons pressed ─────────
+async function onButton(q) {
+  const [act, id] = String(q.data ?? "").split(":");
+  const c = state.cards.find((x) => x.id === id);
+  const answer = (text) => tg("answerCallbackQuery", { callback_query_id: q.id, text }).catch(() => {});
+  if (!c || c.status !== "pending") return answer("هذه البطاقة لم تعد تنتظر.");
+  if (act === "ok") {
+    try {
+      await schedule(c);
+      c.status = "scheduled"; save();
+      await closeCard(c, `✅ مُوافَق عليها · تُنشر على فيسبوك ${c.postAt <= NOW ? "الآن" : when(c.postAt)}`);
+      await answer("تمت الجدولة ✅");
+    } catch (e) {
+      await say(`⚠️ لم أستطع جدولة البطاقة: ${e.message}\nاضغط ✅ مرة أخرى بعد قليل.`);
+      await answer("حدث خطأ");
+    }
+  } else if (act === "no") {
+    c.status = "rejected"; save();
+    await closeCard(c, "❌ مرفوضة · هذه مقولة جديدة 👇");
+    await answer("حسناً، مقولة جديدة في الطريق");
+    if (c.at + LATE_OK > NOW) await makeCard(c.at);
+  } else if (act === "art") {
+    await answer("تصميم جديد في الطريق 🎨");
+    await tg("deleteMessage", { chat_id: CHAT, message_id: c.msgId }).catch(() => closeCard(c, "🎨 تم تغيير التصميم 👇"));
+    c.design = nextDesign(c.design); c.seed = Math.floor(Math.random() * 1e9); save();
+    await sendCard(c);
+  }
+}
+
+async function onMessage(m) {
+  const t = (m.text ?? "").trim();
+  if (t.startsWith("/status")) {
+    const key = dayKey(NOW);
+    const lines = (state.days[key] ?? []).map((at, i) => {
+      const c = [...state.cards].reverse().find((x) => x.at === at && x.status !== "rejected");
+      const st = !c ? "⏳ لم تُرسل بعد" : c.status === "pending" ? "🕓 تنتظر موافقتك" : c.status === "scheduled" ? "✅ مجدولة" : c.status === "expired" ? "⌛ انتهى وقتها" : c.status;
+      return `${i + 1}. ${hhmm(at)} · ${st}`;
+    });
+    await say(`📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}`);
+  } else if (t.startsWith("/new")) {
+    const next = Object.values(state.days).flat().filter((at) => at > NOW && !state.cards.some((c) => c.at === at && c.status !== "rejected")).sort((a, b) => a - b)[0];
+    if (next) await makeCard(next); else await say("كل المواعيد القادمة لها بطاقات.");
+  } else {
+    await say("أهلاً 👋 أنا بوت مقولات Kimo Sounds.\nأرسل لك 4 بطاقات يومياً قبل موعدها: ✅ للنشر على فيسبوك، ❌ لمقولة أخرى، 🎨 لتصميم آخر.\n/status مواعيد اليوم\n/new بطاقة الموعد القادم الآن");
+  }
+}
+
+// ───────── one run ─────────
+async function main() {
+  if (!env("TELEGRAM_BOT_TOKEN")) throw new Error("TELEGRAM_BOT_TOKEN is missing");
+  const updates = await tg("getUpdates", { offset: state.tgOffset, timeout: 0, allowed_updates: ["message", "callback_query"] });
+  if (updates.length) { state.tgOffset = updates[updates.length - 1].update_id + 1; save(); }
+
+  // first set-up: tell the person their chat id
+  if (!CHAT) {
+    for (const u of updates) if (u.message) await tg("sendMessage", { chat_id: u.message.chat.id, text: `رقم المحادثة (Chat ID) الخاص بك هو:\n${u.message.chat.id}\n\nضعه في GitHub ← Settings ← Secrets باسم TELEGRAM_CHAT_ID` });
+    return;
+  }
+  for (const u of updates) {
+    const from = String(u.callback_query?.message?.chat?.id ?? u.message?.chat?.id ?? "");
+    if (from !== CHAT) continue; // only the artist can use the bot
+    try {
+      if (u.callback_query) await onButton(u.callback_query);
+      else if (u.message) await onMessage(u.message);
+    } catch (e) { console.error(e); await say(`⚠️ ${e.message}`).catch(() => {}); }
+  }
+
+  // plan today and tomorrow, then send the cards whose time is near
+  planDay(dayKey(NOW)); planDay(dayKey(NOW + 24 * HOUR));
+  for (const at of Object.values(state.days).flat().sort((a, b) => a - b)) {
+    const cards = state.cards.filter((c) => c.at === at && c.status !== "rejected");
+    const live = cards.find((c) => c.status === "pending" || c.status === "scheduled");
+    if (live?.status === "pending" && NOW > at + LATE_OK) {
+      live.status = "expired"; save();
+      await closeCard(live, "⌛ انتهى وقت هذه البطاقة ولم تُنشر.");
+      continue;
+    }
+    if (!cards.length && NOW >= at - LEAD && NOW < at + HOUR) {
+      try { await makeCard(at); } catch (e) { console.error(e); await say(`⚠️ لم أستطع صنع بطاقة ${hhmm(at)}: ${e.message}`).catch(() => {}); }
+    }
+  }
+
+  // keep the file small: days and cards of the last 10 days (the quotes stay in history forever)
+  const old = NOW - 10 * 24 * HOUR;
+  for (const k of Object.keys(state.days)) if (localTime(k, "23:59") < old) { delete state.days[k]; save(); }
+  const before = state.cards.length;
+  state.cards = state.cards.filter((c) => c.at >= old);
+  if (state.cards.length !== before) save();
+}
+
+try {
+  await main();
+} finally {
+  if (changed) fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1) + "\n");
+}
