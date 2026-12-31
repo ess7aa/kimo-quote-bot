@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { DESIGN_NAMES } from "./designs.js";
 import { renderCard } from "./render.js";
+import { SCENES, FIELDS } from "./scenes.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATE_FILE = path.join(ROOT, "data", "state.json");
@@ -21,9 +22,10 @@ const CHAT = env("TELEGRAM_CHAT_ID");
 const ZERNIO = env("ZERNIO_API", "https://zernio.com/api/v1");
 const ZERNIO_V2 = env("ZERNIO_API_V2", "https://api.zernio.com/v2");
 const ZKEY = env("ZERNIO_API_KEY");
-const MODEL = env("CLAUDE_MODEL") || "claude-haiku-5-5";
+const MODEL = env("CLAUDE_MODEL") || "claude-sonnet-5-6";
 const TZ = "Africa/Casablanca";
 const NOW = Number(env("BOT_NOW")) || Date.now();
+const ALL_DESIGNS = [...DESIGN_NAMES, ...Object.keys(SCENES)];
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const LEAD = 3 * HOUR;        // the card is sent about 3 hours before its time
@@ -39,7 +41,7 @@ state.tgOffset ??= 0;
 state.days ??= {};      // "2027-01-05": [epoch ms of the 4 slots]
 state.cards ??= [];     // every card sent, newest last
 state.history ??= [];   // every quote ever sent (never repeated)
-state.designs ??= [];   // last designs used
+state.deck ??= [];      // designs not used yet in this round
 let changed = false;
 const save = () => { changed = true; };
 
@@ -84,7 +86,7 @@ const plain = (t) => t.replace(/\*/g, "");
 const buttons = (id) => ({ inline_keyboard: [
   [{ text: "✅ موافق", callback_data: `ok:${id}` }, { text: "❌ رفض", callback_data: `no:${id}` }],
   [{ text: "⏰ أختار أنا وقت النشر", callback_data: `time:${id}` }],
-  [{ text: "🎨 نفس المقولة بتصميم آخر", callback_data: `art:${id}` }],
+  [{ text: "🎨 نفس الكلام بشكل آخر", callback_data: `art:${id}` }],
 ] });
 /** Times to choose from: now, the next hours of today, and 3 times tomorrow. */
 function timeButtons(id) {
@@ -111,11 +113,11 @@ function cardCaption(c, note = "") {
   const n = (state.days[dayKey(c.at)] ?? []).indexOf(c.at) + 1;
   return [
     note || `🗓 ${when(c.at)}${n ? ` · المنشور ${n} من 4` : ""}`,
-    "", plain(c.text), "", `🔤 المعنى: ${c.ar}`, "", "📝 النص الذي سيُنشر:", c.caption,
+    "", ...(c.data ? [] : [plain(c.text), ""]), `🔤 المعنى: ${c.ar}`, "", "📝 النص الذي سيُنشر:", c.caption,
   ].join("\n").slice(0, 1024);
 }
 async function sendCard(c) {
-  const img = await renderCard(c.design, c.text, c.seed);
+  const img = await renderCard(c);
   const form = new FormData();
   form.append("chat_id", CHAT);
   form.append("caption", cardCaption(c));
@@ -159,53 +161,74 @@ For each quote also give:
 
 Return 3 different candidates and the index (0-2) of the most beautiful one in "best".`;
 
-async function newQuote() {
+/** One request to Claude that answers with JSON; null when it was refused or cut off. */
+async function ask(system, content, schema) {
   const client = new Anthropic({ apiKey: env("ANTHROPIC_API_KEY"), maxRetries: 2 });
-  const theme = THEMES[Math.floor(Math.random() * THEMES.length)];
-  const examples = [...EXAMPLES].sort(() => Math.random() - 0.5).slice(0, 10).map((e) => `- ${e.text.replace(/\n+/g, " / ")}`).join("\n");
-  const used = state.history.slice(-150).map((t) => `- ${plain(t).replace(/\n+/g, " / ")}`).join("\n") || "(none yet)";
+  // Sonnet / Opus: on a rare safety refusal the server retries on a fallback model
+  const extra = MODEL.includes("haiku") ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
+  const api = MODEL.includes("haiku") ? client.messages : client.beta.messages;
+  const res = await api.create({
+    ...extra, model: MODEL, max_tokens: 4000, system,
+    output_config: { effort: "low", format: { type: "json_schema", schema } },
+    messages: [{ role: "user", content }],
+  });
+  console.log(`Claude ${res.model}: ${res.usage?.input_tokens} in, ${res.usage?.output_tokens} out`);
+  if (res.stop_reason !== "end_turn") return null;
+  try { return JSON.parse(res.content.find((b) => b.type === "text")?.text ?? ""); } catch { return null; }
+}
+const usedList = () => state.history.slice(-150).map((t) => `- ${plain(t).replace(/\n+/g, " / ")}`).join("\n") || "(none yet)";
+const randomTheme = () => THEMES[Math.floor(Math.random() * THEMES.length)];
+
+/** The text of a quote design. */
+async function newQuote() {
+  const str = { type: "string" };
   const schema = {
     type: "object", additionalProperties: false, required: ["candidates", "best"],
     properties: {
       best: { type: "integer" },
-      candidates: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "ar", "caption"],
-        properties: { text: { type: "string" }, ar: { type: "string" }, caption: { type: "string" } } } },
+      candidates: { type: "array", items: { type: "object", additionalProperties: false, required: ["text", "ar", "caption"], properties: { text: str, ar: str, caption: str } } },
     },
   };
+  const examples = [...EXAMPLES].sort(() => Math.random() - 0.5).slice(0, 10).map((e) => `- ${e.text.replace(/\n+/g, " / ")}`).join("\n");
   for (let attempt = 0; attempt < 3; attempt++) {
-    // Sonnet / Opus: on a rare safety refusal the server retries on a fallback model
-    const extra = MODEL.includes("haiku") ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
-    const api = MODEL.includes("haiku") ? client.messages : client.beta.messages;
-    const res = await api.create({
-      ...extra, model: MODEL, max_tokens: 4000, system: SYSTEM,
-      output_config: { effort: "low", format: { type: "json_schema", schema } },
-      messages: [{ role: "user", content:
-        `Theme for today: ${theme}.\n\nThe artist's own lines, for the voice and level (do not copy them):\n${examples}\n\nAlready posted or refused (never repeat or rephrase these):\n${used}` }],
-    });
-    console.log(`Claude ${res.model}: ${res.usage?.input_tokens} in, ${res.usage?.output_tokens} out`);
-    if (res.stop_reason !== "end_turn") continue; // refusal or cut off: ask again
-    let out;
-    try { out = JSON.parse(res.content.find((b) => b.type === "text")?.text ?? ""); } catch { continue; }
-    const list = out.candidates ?? [];
-    const order = [list[out.best], ...list].filter(Boolean);
-    const pick = order.find((q) => q.text?.includes("*") && q.text.length <= 220 && !tooClose(q.text));
+    const out = await ask(SYSTEM, `Theme for today: ${randomTheme()}.\n\nThe artist's own lines, for the voice and level (do not copy them):\n${examples}\n\nAlready posted or refused (never repeat or rephrase these):\n${usedList()}`, schema);
+    const list = out?.candidates ?? [];
+    const pick = [list[out?.best], ...list].filter(Boolean).find((q) => q.text?.includes("*") && q.text.length <= 220 && !tooClose(q.text));
     if (pick) return { text: pick.text.trim(), ar: pick.ar.trim(), caption: pick.caption.trim() };
   }
   throw new Error("Claude did not give a new quote");
 }
 
-/** A design not used in the last 4 cards. */
-function nextDesign(not) {
-  const recent = new Set([...state.designs.slice(-4), not]);
-  const free = DESIGN_NAMES.filter((d) => !recent.has(d));
-  const d = free[Math.floor(Math.random() * free.length)] ?? DESIGN_NAMES[0];
-  state.designs = [...state.designs, d].slice(-12);
-  return d;
+const SCENE_SYSTEM = `You write the words of a picture post for the Facebook page of Kimo Sounds, an independent Moroccan producer of deep house, melodic house and afro house. His world: patience, resilience, rising slowly, trusting yourself, late nights, the sea, the road.
+
+The post must make people stop, feel seen, and want to share it. Simple English that non-native speakers get at once, fresh and specific images, a little wit or a surprising turn. Never a famous quote or lyric, never a cliché, never ask people to vote with emojis or to tag friends. Respect the length limits strictly: long text does not fit the picture.
+
+Also give:
+- "ar": a natural Arabic translation of everything written on the picture (for the artist only),
+- "caption": the Facebook text, in a different style from a usual caption: one or two short warm lines with 1 or 2 emojis, then 3 to 5 hashtags on the last line, always including #KimoSounds.`;
+
+/** The fields of an everyday design (search, lock screen, receipt...). */
+async function newScene(design) {
+  const { about, schema, key, ok } = FIELDS[design];
+  const full = { type: "object", additionalProperties: false, required: ["data", "ar", "caption"], properties: { data: schema, ar: { type: "string" }, caption: { type: "string" } } };
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const out = await ask(SCENE_SYSTEM, `The picture: ${about}\n\nTheme for today: ${randomTheme()}.\n\nAlready posted or refused (write something clearly different):\n${usedList()}`, full);
+    if (out?.data && ok(out.data) && !state.history.includes(key(out.data))) return { data: out.data, text: key(out.data), ar: out.ar.trim(), caption: out.caption.trim() };
+  }
+  throw new Error("Claude did not give a new text");
+}
+
+/** Every design is used once before any comes back. */
+function nextDesign() {
+  state.deck = state.deck.filter((d) => ALL_DESIGNS.includes(d));
+  if (!state.deck.length) state.deck = [...ALL_DESIGNS].sort(() => Math.random() - 0.5);
+  return state.deck.pop();
 }
 
 async function makeCard(at) {
-  const q = await newQuote();
-  const c = { id: Math.random().toString(36).slice(2, 10), at, ...q, design: nextDesign(), seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW };
+  const design = nextDesign();
+  const q = SCENES[design] ? await newScene(design) : await newQuote();
+  const c = { id: Math.random().toString(36).slice(2, 10), at, ...q, design, seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW };
   state.cards.push(c);
   state.history.push(c.text);
   save();
@@ -253,7 +276,7 @@ async function uploadImage(jpeg) {
 
 async function schedule(c, chosen) {
   const accountId = await facebookAccount();
-  const url = await uploadImage(await renderCard(c.design, c.text, c.seed));
+  const url = await uploadImage(await renderCard(c));
   const at = Math.max(chosen ?? c.at, NOW + 3 * MIN);
   const timing = at > NOW + 5 * MIN ? { scheduledFor: new Date(at).toISOString() } : { publishNow: true };
   const body = { content: c.caption, mediaItems: [{ type: "image", url }], timezone: TZ, ...timing, platforms: [{ platform: "facebook", accountId }] };
@@ -296,9 +319,11 @@ async function onButton(q) {
     await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: buttons(c.id) });
     await answer("");
   } else if (act === "art") {
-    await answer("تصميم جديد في الطريق 🎨");
+    await answer("شكل جديد في الطريق 🎨");
     await tg("deleteMessage", { chat_id: CHAT, message_id: c.msgId }).catch(() => closeCard(c, "🎨 تم تغيير التصميم 👇"));
-    c.design = nextDesign(c.design); c.seed = Math.floor(Math.random() * 1e9); save();
+    // a quote can move to another quote design; an everyday design keeps its words and changes colours
+    if (!c.data) { const others = DESIGN_NAMES.filter((d) => d !== c.design); c.design = others[Math.floor(Math.random() * others.length)]; }
+    c.seed = Math.floor(Math.random() * 1e9); save();
     await sendCard(c);
   }
 }
@@ -332,7 +357,7 @@ async function onMessage(m) {
     const next = Object.values(state.days).flat().filter((at) => at > NOW && !state.cards.some((c) => c.at === at && c.status !== "rejected")).sort((a, b) => a - b)[0];
     if (next) await makeCard(next); else await say("كل المواعيد القادمة لها بطاقات.");
   } else {
-    await say("أهلاً 👋 أنا بوت مقولات Kimo Sounds.\nأرسل لك 4 بطاقات يومياً قبل موعدها: ✅ للنشر على فيسبوك، ❌ لمقولة أخرى، 🎨 لتصميم آخر.\n/status مواعيد اليوم\n/new بطاقة الموعد القادم الآن");
+    await say("أهلاً 👋 أنا بوت مقولات Kimo Sounds.\nأرسل لك 4 بطاقات يومياً قبل موعدها: ✅ للنشر على فيسبوك، ❌ لمقولة أخرى، 🎨 لشكل آخر.\n/status مواعيد اليوم\n/new بطاقة الموعد القادم الآن");
   }
 }
 

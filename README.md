@@ -1,6 +1,6 @@
 # Kimo Sounds · Quote bot
 
-Every day it writes 4 new quotes, draws each one as a card (8 designs, never the same twice) and sends it to Telegram before its time. ✅ schedules it on the Facebook page (through Zernio), ❌ sends a new quote, 🎨 draws the same quote with another design. The Arabic meaning is shown in Telegram only.
+Every day it writes 4 new quotes, draws each one as a card (13 designs: 8 quote designs and 5 everyday ones such as a search bar, a lock screen or a receipt; every design is used once before any comes back) and sends it to Telegram before its time. ✅ schedules it on the Facebook page (through Zernio), ❌ sends a new quote, 🎨 draws the same quote with another design. The Arabic meaning is shown in Telegram only.
 
 Times (Morocco): one between 08:00–10:00, 11:00–13:00, 18:00–20:00 and 20:30–22:30, a different minute every day.
 

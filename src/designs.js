@@ -87,13 +87,9 @@
     g.putImageData(img, 0, 0);
   }
 
-  function logoAt(g, logo, x, y, w, alpha = 0.9, dark = false) {
-    if (!logo) return;
-    const h = w * (logo.height / logo.width);
-    g.save(); g.globalAlpha = alpha;
-    if (dark) g.filter = "brightness(0)";
-    g.drawImage(logo, x - w / 2, y - h / 2, w, h);
-    g.restore();
+  // "kimo sounds" written small, a different way on each design (no logo image)
+  function sign(g, text, x, y, font, color) {
+    g.save(); g.font = font; g.fillStyle = color; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, x, y); g.restore();
   }
 
   function vignette(g, W, H, a = 0.55) {
@@ -133,7 +129,7 @@
     g.fillStyle = gold; g.font = FONTS.serif(180); g.textAlign = right ? "left" : "right"; g.textBaseline = "alphabetic";
     g.globalAlpha = 0.35; g.fillText("“", x - (right ? 10 : -10), H * 0.2); g.globalAlpha = 1;
     drawText(g, block, x, H * 0.2, right ? "left" : "right", font, "#f4efe6", gold, { goldDy: 0.05 });
-    logoAt(g, logo, right ? W * 0.2 : W * 0.8, H * 0.93, W * 0.2, 0.85);
+    sign(g, "♪ side K — kimo sounds", right ? W * 0.24 : W * 0.76, H * 0.93, FONTS.mono(30), "rgba(244,239,230,.7)");
     grain(g, W, H, r, 0.04);
   };
 
@@ -172,7 +168,7 @@
     const y0 = H * 0.53 - (block.lines.length - 1) * block.lh / 2;
     drawText(g, block, W / 2, y0, "center", font, "#f6efe1", gold);
     g.strokeStyle = gold; g.lineWidth = 2; g.beginPath(); g.moveTo(W / 2 - 60, H * 0.78); g.lineTo(W / 2 + 60, H * 0.78); g.stroke();
-    logoAt(g, logo, W / 2, H * 0.93, W * 0.18, 0.9);
+    sign(g, "✦  kimo sounds  ✦", W / 2, H * 0.93, FONTS.garamond(46, true), gold);
     vignette(g, W, H, 0.45); grain(g, W, H, r, 0.035);
   };
 
@@ -198,7 +194,7 @@
     const font = (px, gd) => (gd ? FONTS.script(px * 1.4) : FONTS.sans(px));
     const block = fit(g, q.text, W * 0.84, H * 0.36, font, 92);
     drawText(g, block, W / 2, H * 0.17, "center", font, "#fff7ec", "#ffd59a", { shadow: true, goldDy: 0.06 });
-    logoAt(g, logo, W / 2, H * 0.94, W * 0.19, 0.85);
+    sign(g, "k i m o    s o u n d s", W / 2, H * 0.94, FONTS.sans(30), "rgba(255,247,236,.75)");
     grain(g, W, H, r, 0.03);
   };
 
@@ -218,9 +214,9 @@
     const font = (px, gd) => FONTS.bebas(px * (gd ? 1.08 : 1));
     const block = fit(g, q.text, W * 0.86, base - H * 0.46, font, 150, 1.02, true);
     drawText(g, block, W * 0.07, H * 0.1 + block.size / 2, "left", font, "#f5f5f5", pal[0], { glow: true });
-    g.fillStyle = "rgba(255,255,255,.55)"; g.font = FONTS.mono(26); g.textAlign = "left"; g.textBaseline = "alphabetic";
+    g.fillStyle = "rgba(255,255,255,.55)"; g.font = FONTS.mono(30); g.textAlign = "left"; g.textBaseline = "alphabetic";
     g.fillText(`${(118 + Math.floor(r() * 10))} BPM · DEEP HOUSE`, W * 0.07, H * 0.9);
-    logoAt(g, logo, W * 0.8, H * 0.9, W * 0.2, 0.9);
+    sign(g, "▮▯▮▮ kimo.sounds", W * 0.79, H * 0.9, FONTS.mono(30), pal[1]);
   };
 
   // 5 ── Night drive: neon road to the horizon
@@ -241,7 +237,7 @@
     const font = (px, gd) => (gd ? FONTS.script(px * 1.45) : FONTS.sansBold(px));
     const block = fit(g, q.text, W * 0.86, hz - H * 0.22, font, 92);
     drawText(g, block, W / 2, H * 0.1, "center", font, "#ffffff", pal[1], { glow: true, goldDy: 0.05 });
-    logoAt(g, logo, W / 2, H * 0.93, W * 0.2, 0.95);
+    sign(g, "kimo sounds", W / 2, H * 0.93, FONTS.script(62), pal[1]);
   };
 
   // 6 ── Editorial: cream paper, magazine layout
@@ -249,7 +245,7 @@
     const paper = pick(r, ["#f3ece0", "#efe7dc", "#ece6da", "#f1e9e4"]);
     g.fillStyle = paper; g.fillRect(0, 0, W, H);
     const ink = "#1a1714", accent = pick(r, ["#b3802f", "#9c3b2f", "#2f5d62", "#6b4c9a"]);
-    g.fillStyle = ink; g.font = FONTS.mono(24); g.textAlign = "left"; g.textBaseline = "alphabetic";
+    g.fillStyle = ink; g.font = FONTS.mono(30); g.textAlign = "left"; g.textBaseline = "alphabetic";
     g.fillText(`N° ${100 + Math.floor(r() * 900)}`, W * 0.08, H * 0.08);
     g.textAlign = "right"; g.fillText("KIMO SOUNDS — NOTES", W * 0.92, H * 0.08);
     g.fillRect(W * 0.08, H * 0.1, W * 0.84, 2);
@@ -260,9 +256,9 @@
     drawText(g, block, W * 0.1, H * 0.34, "left", font, ink, accent);
     const end = H * 0.34 + block.lines.length * block.lh;
     g.fillStyle = accent; g.fillRect(W * 0.1, end + 20, 90, 4);
-    g.fillStyle = ink; g.font = FONTS.sans(28); g.textAlign = "left"; g.fillText("— Kimo Sounds", W * 0.1, end + 80);
+    g.fillStyle = ink; g.font = FONTS.sans(36); g.textAlign = "left"; g.fillText("— Kimo Sounds", W * 0.1, end + 80);
     g.fillRect(W * 0.08, H * 0.9, W * 0.84, 2);
-    logoAt(g, logo, W * 0.82, H * 0.945, W * 0.16, 0.9, true);
+    
     grain(g, W, H, r, 0.06);
   };
 
@@ -285,7 +281,7 @@
     const font = (px, gd) => (gd ? FONTS.garamond(px * 1.15, true) : FONTS.garamond(px));
     const block = fit(g, q.text, W * 0.82, H * 0.36, font, 100);
     drawText(g, block, W / 2, H * 0.3, "center", font, "#f2f8ff", pal[2], { glow: true });
-    logoAt(g, logo, W / 2, H * 0.94, W * 0.18, 0.85);
+    sign(g, "~  kimo sounds  ~", W / 2, H * 0.94, FONTS.garamond(46, true), pal[2]);
     grain(g, W, H, r, 0.03);
   };
 
@@ -306,7 +302,7 @@
     const font = (px, gd) => (gd ? FONTS.script(px * 1.4) : FONTS.serif(px));
     const block = fit(g, q.text, W * 0.84, H * 0.3, font, 92);
     drawText(g, block, W * 0.09, H * 0.6, "left", font, "#efeae0", gold, { goldDy: 0.05 });
-    logoAt(g, logo, W * 0.2, H * 0.93, W * 0.19, 0.85);
+    sign(g, "☾ kimo sounds", W * 0.18, H * 0.93, FONTS.mono(30), "rgba(243,217,164,.8)");
   };
 
 export const DESIGNS = D;

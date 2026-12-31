@@ -1,9 +1,13 @@
 // Draws a card to a JPEG with one of the designs.
-import { createCanvas, GlobalFonts, loadImage } from "@napi-rs/canvas";
+import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
 import { DESIGNS } from "./designs.js";
+import { SCENES } from "./scenes.js";
+
+const EMOJI = "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf";
+const ALL = { ...DESIGNS, ...SCENES };
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const FONTS = [
@@ -12,10 +16,12 @@ const FONTS = [
   ["Montserrat-Medium.ttf", "Montserrat"], ["Montserrat-Bold.ttf", "Montserrat Bold"],
   ["BebasNeue-Regular.ttf", "Bebas Neue"], ["GreatVibes-Regular.ttf", "Great Vibes"], ["SpaceMono-Regular.ttf", "Space Mono"],
 ];
-let ready = null;
-async function setup() {
+let ready = false;
+function setup() {
+  if (ready) return;
   for (const [file, name] of FONTS) GlobalFonts.registerFromPath(path.join(ROOT, "fonts", file), name);
-  return loadImage(fs.readFileSync(path.join(ROOT, "assets", "kimo-logo.png")));
+  if (fs.existsSync(EMOJI)) GlobalFonts.registerFromPath(EMOJI, "Noto Color Emoji");
+  ready = true;
 }
 
 /** A small seeded random generator: the same seed gives the same card. */
@@ -23,10 +29,11 @@ export function rng(seed) {
   return function () { seed |= 0; seed = seed + 0x6D2B79F5 | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
 }
 
-export async function renderCard(design, text, seed, W = 1080, H = 1350) {
-  const logo = await (ready ??= setup());
+/** `card` = { design, seed, text } for a quote design, or { design, seed, data } for an everyday one. */
+export async function renderCard(card, W = 1080, H = 1350) {
+  setup();
   const c = createCanvas(W, H);
   const g = c.getContext("2d");
-  DESIGNS[design](g, W, H, { text }, rng(seed), logo);
+  ALL[card.design](g, W, H, card, rng(card.seed));
   return c.encode("jpeg", 92);
 }
