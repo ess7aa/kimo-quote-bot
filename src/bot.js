@@ -11,6 +11,7 @@ import Anthropic from "@anthropic-ai/sdk";
 import { DESIGN_NAMES } from "./designs.js";
 import { renderCard } from "./render.js";
 import { SCENES, FIELDS } from "./scenes.js";
+import { invent } from "./invent.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATE_FILE = path.join(ROOT, "data", "state.json");
@@ -24,7 +25,7 @@ const ZERNIO_V2 = env("ZERNIO_API_V2", "https://api.zernio.com/v2");
 const ZKEY = env("ZERNIO_API_KEY");
 const MODEL = env("CLAUDE_MODEL") || "claude-sonnet-5-6";
 const TZ = "Africa/Casablanca";
-const NOW = Number(env("BOT_NOW")) || Date.now();
+let NOW = Number(env("BOT_NOW")) || Date.now();
 const ALL_DESIGNS = [...DESIGN_NAMES, ...Object.keys(SCENES)];
 
 const MIN = 60_000, HOUR = 60 * MIN;
@@ -41,6 +42,7 @@ state.tgOffset ??= 0;
 state.days ??= {};      // "2027-01-05": [epoch ms of the 4 slots]
 state.cards ??= [];     // every card sent, newest last
 state.history ??= [];   // every quote ever sent (never repeated)
+state.concepts ??= [];  // designs invented by Claude
 state.deck ??= [];      // designs not used yet in this round
 let changed = false;
 const save = () => { changed = true; };
@@ -113,7 +115,7 @@ function cardCaption(c, note = "") {
   const n = (state.days[dayKey(c.at)] ?? []).indexOf(c.at) + 1;
   return [
     note || `🗓 ${when(c.at)}${n ? ` · المنشور ${n} من 4` : ""}`,
-    "", ...(c.data ? [] : [plain(c.text), ""]), `🔤 المعنى: ${c.ar}`, "", "📝 النص الذي سيُنشر:", c.caption,
+    "", ...(c.data || c.svg ? [] : [plain(c.text), ""]), `🔤 المعنى: ${c.ar}`, "", "📝 النص الذي سيُنشر:", c.caption,
   ].join("\n").slice(0, 1024);
 }
 async function sendCard(c) {
@@ -162,14 +164,14 @@ For each quote also give:
 Return 3 different candidates and the index (0-2) of the most beautiful one in "best".`;
 
 /** One request to Claude that answers with JSON; null when it was refused or cut off. */
-async function ask(system, content, schema) {
+async function ask(system, content, schema, { effort = "low", max = 4000 } = {}) {
   const client = new Anthropic({ apiKey: env("ANTHROPIC_API_KEY"), maxRetries: 2 });
   // Sonnet / Opus: on a rare safety refusal the server retries on a fallback model
   const extra = MODEL.includes("haiku") ? {} : { betas: ["server-side-fallback-2026-07-01"], fallbacks: "default" };
   const api = MODEL.includes("haiku") ? client.messages : client.beta.messages;
   const res = await api.create({
-    ...extra, model: MODEL, max_tokens: 4000, system,
-    output_config: { effort: "low", format: { type: "json_schema", schema } },
+    ...extra, model: MODEL, max_tokens: max, system,
+    output_config: { effort, format: { type: "json_schema", schema } },
     messages: [{ role: "user", content }],
   });
   console.log(`Claude ${res.model}: ${res.usage?.input_tokens} in, ${res.usage?.output_tokens} out`);
@@ -180,7 +182,7 @@ const usedList = () => state.history.slice(-150).map((t) => `- ${plain(t).replac
 const randomTheme = () => THEMES[Math.floor(Math.random() * THEMES.length)];
 
 /** The text of a quote design. */
-async function newQuote() {
+async function newQuote(idea) {
   const str = { type: "string" };
   const schema = {
     type: "object", additionalProperties: false, required: ["candidates", "best"],
@@ -191,7 +193,7 @@ async function newQuote() {
   };
   const examples = [...EXAMPLES].sort(() => Math.random() - 0.5).slice(0, 10).map((e) => `- ${e.text.replace(/\n+/g, " / ")}`).join("\n");
   for (let attempt = 0; attempt < 3; attempt++) {
-    const out = await ask(SYSTEM, `Theme for today: ${randomTheme()}.\n\nThe artist's own lines, for the voice and level (do not copy them):\n${examples}\n\nAlready posted or refused (never repeat or rephrase these):\n${usedList()}`, schema);
+    const out = await ask(SYSTEM, `Theme for today: ${idea || randomTheme()}.\n\nThe artist's own lines, for the voice and level (do not copy them):\n${examples}\n\nAlready posted or refused (never repeat or rephrase these):\n${usedList()}`, schema);
     const list = out?.candidates ?? [];
     const pick = [list[out?.best], ...list].filter(Boolean).find((q) => q.text?.includes("*") && q.text.length <= 220 && !tooClose(q.text));
     if (pick) return { text: pick.text.trim(), ar: pick.ar.trim(), caption: pick.caption.trim() };
@@ -208,11 +210,11 @@ Also give:
 - "caption": the Facebook text, in a different style from a usual caption: one or two short warm lines with 1 or 2 emojis, then 3 to 5 hashtags on the last line, always including #KimoSounds.`;
 
 /** The fields of an everyday design (search, lock screen, receipt...). */
-async function newScene(design) {
+async function newScene(design, idea) {
   const { about, schema, key, ok } = FIELDS[design];
   const full = { type: "object", additionalProperties: false, required: ["data", "ar", "caption"], properties: { data: schema, ar: { type: "string" }, caption: { type: "string" } } };
   for (let attempt = 0; attempt < 3; attempt++) {
-    const out = await ask(SCENE_SYSTEM, `The picture: ${about}\n\nTheme for today: ${randomTheme()}.\n\nAlready posted or refused (write something clearly different):\n${usedList()}`, full);
+    const out = await ask(SCENE_SYSTEM, `The picture: ${about}\n\nTheme for today: ${idea || randomTheme()}.\n\nAlready posted or refused (write something clearly different):\n${usedList()}`, full);
     if (out?.data && ok(out.data) && !state.history.includes(key(out.data))) return { data: out.data, text: key(out.data), ar: out.ar.trim(), caption: out.caption.trim() };
   }
   throw new Error("Claude did not give a new text");
@@ -225,9 +227,12 @@ function nextDesign() {
   return state.deck.pop();
 }
 
-async function makeCard(at) {
-  const design = nextDesign();
-  const q = SCENES[design] ? await newScene(design) : await newQuote();
+/** opts: design (a name, or "svg" for a brand-new one), idea (a subject), words (keep this message). */
+async function makeCard(at, opts = {}) {
+  const design = opts.design ?? nextDesign();
+  const q = design === "svg" ? await invent(ask, { idea: opts.idea, words: opts.words, used: usedList(), designs: [...ALL_DESIGNS, ...state.concepts.slice(-80)] })
+    : SCENES[design] ? await newScene(design, opts.idea) : await newQuote(opts.idea);
+  if (q.concept) state.concepts.push(q.concept);
   const c = { id: Math.random().toString(36).slice(2, 10), at, ...q, design, seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW };
   state.cards.push(c);
   state.history.push(c.text);
@@ -291,6 +296,10 @@ async function schedule(c, chosen) {
 // ───────── buttons pressed ─────────
 async function onButton(q) {
   const [act, id] = String(q.data ?? "").split(":");
+  if (act === "pick") {
+    await tg("answerCallbackQuery", { callback_query_id: q.id, text: "البطاقة في الطريق ✍️" }).catch(() => {});
+    return makeCard(nextSlot(), { design: id });
+  }
   const c = state.cards.find((x) => x.id === id);
   const answer = (text) => tg("answerCallbackQuery", { callback_query_id: q.id, text }).catch(() => {});
   if (!c || c.status !== "pending") return answer("هذه البطاقة لم تعد تنتظر.");
@@ -318,6 +327,11 @@ async function onButton(q) {
   } else if (act === "back") {
     await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: buttons(c.id) });
     await answer("");
+  } else if (act === "art" && c.svg) {
+    await answer("أصمّم شكلاً جديداً… دقيقة أو دقيقتان 🎨");
+    await makeCard(c.at, { design: "svg", words: c.text });
+    c.status = "rejected"; save();
+    await closeCard(c, "🎨 تم تغيير التصميم 👇");
   } else if (act === "art") {
     await answer("شكل جديد في الطريق 🎨");
     await tg("deleteMessage", { chat_id: CHAT, message_id: c.msgId }).catch(() => closeCard(c, "🎨 تم تغيير التصميم 👇"));
@@ -328,8 +342,75 @@ async function onButton(q) {
   }
 }
 
+const NAMES = { vinyl: "💿 أسطوانة", arch: "🕌 قوس مغربي", dunes: "🏜 صحراء", eq: "🎚 ترددات", drive: "🌆 نيون", editorial: "📖 مجلة", waves: "🌊 أمواج", moon: "🌙 قمر",
+  search: "🔍 محرك بحث", lockscreen: "📱 شاشة قفل", receipt: "🧾 فاتورة", battery: "🪫 بطارية", newspaper: "📰 جريدة" };
+const COMMANDS = [
+  ["create", "🎨 تصميم جديد كلياً (يمكنك كتابة فكرة بعده)"],
+  ["designs", "🗂 اختر تصميماً من القائمة"],
+  ["idea", "💡 مقولة عن موضوع تكتبه بعده"],
+  ["new", "✨ بطاقة جديدة الآن"],
+  ["pending", "🕓 البطاقات التي تنتظر موافقتك"],
+  ["approve", "✅ وافق على كل البطاقات المنتظرة"],
+  ["status", "📅 مواعيد اليوم"],
+  ["pause", "⏸ أوقف البطاقات اليومية"],
+  ["resume", "▶️ أعد البطاقات اليومية"],
+  ["help", "❓ شرح الأوامر"],
+];
+/** The menu and the description in Telegram, once (again when the commands change). */
+async function setMenu() {
+  const v = COMMANDS.map((c) => c.join(":")).join("|");
+  if (state.menu === v) return;
+  await tg("setMyCommands", { commands: COMMANDS.map(([command, description]) => ({ command, description })) });
+  await tg("setMyDescription", { description: "بوت Kimo Sounds: يكتب ويصمّم 4 منشورات يومياً، وينشرها على فيسبوك بعد موافقتك." }).catch(() => {});
+  state.menu = v; save();
+}
+/** The next posting time that has no card yet (looks up to 10 days ahead). */
+function nextSlot() {
+  for (let i = 0; i < 10; i++) {
+    const key = dayKey(NOW + i * 24 * HOUR);
+    planDay(key);
+    const at = state.days[key].filter((x) => x > NOW && !state.cards.some((c) => c.at === x && c.status !== "rejected")).sort((a, b) => a - b)[0];
+    if (at) return at;
+  }
+  throw new Error("كل مواعيد الأيام العشرة القادمة لها بطاقات.");
+}
+
 async function onMessage(m) {
   const t = (m.text ?? "").trim();
+  const [, cmd, rest = ""] = t.match(/^\/(\w+)(?:@\w+)?\s*([\s\S]*)$/) ?? [];
+  const waiting = state.cards.filter((c) => c.status === "pending");
+  if (cmd === "create") {
+    await say("🎨 أصمّم فكرة جديدة… قد يأخذ ذلك دقيقتين أو ثلاثاً.");
+    return void await makeCard(nextSlot(), { design: "svg", idea: rest.slice(0, 300) });
+  }
+  if (cmd === "idea") {
+    if (!rest) return say("اكتب الموضوع بعد الأمر، مثلاً:\n/idea الاشتياق للبيت");
+    return void await makeCard(nextSlot(), { idea: rest.slice(0, 300) });
+  }
+  if (cmd === "designs") {
+    const b = ALL_DESIGNS.map((d) => ({ text: NAMES[d] ?? d, callback_data: `pick:${d}` }));
+    const rows = [[{ text: "🎨 اخترع لي تصميماً جديداً", callback_data: "pick:svg" }]];
+    for (let i = 0; i < b.length; i += 2) rows.push(b.slice(i, i + 2));
+    return say("اختر التصميم، وأكتب له نصاً جديداً:", { reply_markup: { inline_keyboard: rows } });
+  }
+  if (cmd === "pending") {
+    if (!waiting.length) return say("لا توجد بطاقات تنتظر 👌");
+    for (const c of waiting) { await tg("deleteMessage", { chat_id: CHAT, message_id: c.msgId }).catch(() => {}); await sendCard(c); }
+    return;
+  }
+  if (cmd === "approve") {
+    if (!waiting.length) return say("لا توجد بطاقات تنتظر 👌");
+    const late = waiting.filter((c) => c.at <= NOW), ok = [];
+    for (const c of waiting.filter((x) => x.at > NOW)) {
+      try { await schedule(c); c.status = "scheduled"; save(); ok.push(when(c.postAt)); await closeCard(c, `✅ مُوافَق عليها · تُنشر على فيسبوك ${when(c.postAt)}`); }
+      catch (e) { await say(`⚠️ ${when(c.at)}: ${e.message}`); }
+    }
+    return say(`✅ تمت جدولة ${ok.length}:\n${ok.join("\n") || "—"}${late.length ? `\n\n${late.length} مضى وقتها، فلم أنشرها. وافق عليها من بطاقتها إن أردت.` : ""}`);
+  }
+  if (cmd === "pause" || cmd === "resume") {
+    state.paused = cmd === "pause"; save();
+    return say(state.paused ? "⏸ توقفت البطاقات اليومية. الأوامر ما زالت تعمل.\nللعودة: /resume" : "▶️ عادت البطاقات اليومية.");
+  }
   const at = parseTime(t);
   if (at) {
     const replyTo = m.reply_to_message?.message_id;
@@ -354,14 +435,24 @@ async function onMessage(m) {
     });
     await say(`📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}`);
   } else if (t.startsWith("/new")) {
-    const next = Object.values(state.days).flat().filter((at) => at > NOW && !state.cards.some((c) => c.at === at && c.status !== "rejected")).sort((a, b) => a - b)[0];
-    if (next) await makeCard(next); else await say("كل المواعيد القادمة لها بطاقات.");
+    const next = nextSlot();
+    await makeCard(next);
   } else {
-    await say("أهلاً 👋 أنا بوت مقولات Kimo Sounds.\nأرسل لك 4 بطاقات يومياً قبل موعدها: ✅ للنشر على فيسبوك، ❌ لمقولة أخرى، 🎨 لشكل آخر.\n/status مواعيد اليوم\n/new بطاقة الموعد القادم الآن");
+    await say(`أهلاً 👋 أنا بوت Kimo Sounds.\nأرسل لك 4 بطاقات يومياً، ولا أنشر شيئاً إلا بموافقتك.\n\n${COMMANDS.map(([c, d]) => `/${c}\n${d}`).join("\n\n")}`);
   }
 }
 
 // ───────── one run ─────────
+async function handle(updates) {
+  for (const u of updates) {
+    const from = String(u.callback_query?.message?.chat?.id ?? u.message?.chat?.id ?? "");
+    if (from !== CHAT) continue; // only the artist can use the bot
+    try {
+      if (u.callback_query) await onButton(u.callback_query);
+      else if (u.message) await onMessage(u.message);
+    } catch (e) { console.error(e); await say(`⚠️ ${e.message}`).catch(() => {}); }
+  }
+}
 async function main() {
   if (!env("TELEGRAM_BOT_TOKEN")) { console.log("Waiting: add the TELEGRAM_BOT_TOKEN secret."); return; }
   const updates = await tg("getUpdates", { offset: state.tgOffset, timeout: 0, allowed_updates: ["message", "callback_query"] });
@@ -374,14 +465,8 @@ async function main() {
     for (const u of updates) if (u.message) await tg("sendMessage", { chat_id: u.message.chat.id, text: `رقم المحادثة (Chat ID) الخاص بك هو:\n${u.message.chat.id}\n\nضعه في GitHub ← Settings ← Secrets باسم TELEGRAM_CHAT_ID` });
     return;
   }
-  for (const u of updates) {
-    const from = String(u.callback_query?.message?.chat?.id ?? u.message?.chat?.id ?? "");
-    if (from !== CHAT) continue; // only the artist can use the bot
-    try {
-      if (u.callback_query) await onButton(u.callback_query);
-      else if (u.message) await onMessage(u.message);
-    } catch (e) { console.error(e); await say(`⚠️ ${e.message}`).catch(() => {}); }
-  }
+  await setMenu().catch((e) => console.error(e.message));
+  await handle(updates);
 
   // plan today and tomorrow, then send the cards whose time is near
   planDay(dayKey(NOW)); planDay(dayKey(NOW + 24 * HOUR));
@@ -393,8 +478,21 @@ async function main() {
       await closeCard(live, "⌛ انتهى وقت هذه البطاقة ولم تُنشر.");
       continue;
     }
-    if (!cards.length && NOW >= at - LEAD && NOW < at + HOUR) {
+    if (!state.paused && !cards.length && NOW >= at - LEAD && NOW < at + HOUR) {
       try { await makeCard(at); } catch (e) { console.error(e); await say(`⚠️ لم أستطع صنع بطاقة ${hhmm(at)}: ${e.message}`).catch(() => {}); }
+    }
+  }
+
+  // someone is talking to the bot: stay awake until 3 quiet minutes have passed (12 at most)
+  if (updates.length && !env("BOT_NOW")) {
+    const started = Date.now();
+    for (let last = Date.now(); Date.now() - last < 3 * MIN && Date.now() - started < 12 * MIN; ) {
+      const more = await tg("getUpdates", { offset: state.tgOffset, timeout: 25, allowed_updates: ["message", "callback_query"] });
+      if (!more.length) continue;
+      state.tgOffset = more[more.length - 1].update_id + 1; save();
+      NOW = Date.now();
+      await handle(more);
+      last = Date.now();
     }
   }
 

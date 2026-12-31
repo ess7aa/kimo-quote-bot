@@ -6,6 +6,6 @@ Times (Morocco): one between 08:00–10:00, 11:00–13:00, 18:00–20:00 and 20:
 
 Secrets (Settings → Secrets and variables → Actions): `TELEGRAM_BOT_TOKEN`, `TELEGRAM_CHAT_ID`, `ANTHROPIC_API_KEY`, `ZERNIO_API_KEY`.
 
-Telegram commands: `/status` today's posts, `/new` the next card now.
+Telegram commands: `/create [idea]` invents a brand-new design, `/designs` choose one, `/idea <subject>`, `/new`, `/pending`, `/approve`, `/status`, `/pause`, `/resume`, `/help`.
 
 Look at the designs: `npm ci && npm run preview` (pictures in `preview/`).

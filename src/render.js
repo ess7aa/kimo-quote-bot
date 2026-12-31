@@ -1,5 +1,5 @@
 // Draws a card to a JPEG with one of the designs.
-import { createCanvas, GlobalFonts } from "@napi-rs/canvas";
+import { createCanvas, GlobalFonts, loadImage } from "@napi-rs/canvas";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import fs from "node:fs";
@@ -34,6 +34,7 @@ export async function renderCard(card, W = 1080, H = 1350) {
   setup();
   const c = createCanvas(W, H);
   const g = c.getContext("2d");
-  ALL[card.design](g, W, H, card, rng(card.seed));
+  if (card.svg) g.drawImage(await loadImage(Buffer.from(card.svg)), 0, 0, W, H);
+  else ALL[card.design](g, W, H, card, rng(card.seed));
   return c.encode("jpeg", 92);
 }
