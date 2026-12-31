@@ -9,3 +9,7 @@ Secrets (Settings → Secrets and variables → Actions): `TELEGRAM_BOT_TOKEN`, 
 Telegram commands: `/create [idea]` invents a brand-new design, `/designs` choose one, `/idea <subject>`, `/new`, `/pending`, `/approve`, `/status`, `/pause`, `/resume`, `/help`.
 
 Look at the designs: `npm ci && npm run preview` (pictures in `preview/`).
+
+## Instant answers (optional)
+
+`worker/` is a small Cloudflare Worker (free plan) that receives the Telegram messages, answers at once and starts the bot. Add the secrets `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers") and `RUN_TOKEN` (GitHub fine-grained token, only this repository, Actions: read and write), then run the workflow "Instant answers (Cloudflare)". Without it the bot reads its messages from Telegram by itself.

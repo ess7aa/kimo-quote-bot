@@ -4,6 +4,7 @@
 //  3. before each time, writes a new quote with Claude, draws a card and sends it to Telegram,
 //  4. an approved card is scheduled on the Facebook page through Zernio.
 // Everything it remembers is in data/state.json (committed back by the workflow).
+import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -12,6 +13,7 @@ import { DESIGN_NAMES } from "./designs.js";
 import { renderCard } from "./render.js";
 import { SCENES, FIELDS } from "./scenes.js";
 import { invent } from "./invent.js";
+import { ALL_DESIGNS, COMMANDS, HELP, HOUR, MIN, TZ, buttons, dayKey, designsMessage, hhmm, localTime, timeButtons, when } from "./shared.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const STATE_FILE = path.join(ROOT, "data", "state.json");
@@ -24,11 +26,8 @@ const ZERNIO = env("ZERNIO_API", "https://zernio.com/api/v1");
 const ZERNIO_V2 = env("ZERNIO_API_V2", "https://api.zernio.com/v2");
 const ZKEY = env("ZERNIO_API_KEY");
 const MODEL = env("CLAUDE_MODEL") || "claude-sonnet-5-6";
-const TZ = "Africa/Casablanca";
 let NOW = Number(env("BOT_NOW")) || Date.now();
-const ALL_DESIGNS = [...DESIGN_NAMES, ...Object.keys(SCENES)];
 
-const MIN = 60_000, HOUR = 60 * MIN;
 const LEAD = 3 * HOUR;        // the card is sent about 3 hours before its time
 const LATE_OK = 6 * HOUR;     // approved up to 6 hours late: posted right away
 // Best windows for a world audience of chill / deep house (Morocco time): 2 in the morning, 2 in the evening.
@@ -46,25 +45,6 @@ state.concepts ??= [];  // designs invented by Claude
 state.deck ??= [];      // designs not used yet in this round
 let changed = false;
 const save = () => { changed = true; };
-
-// ───────── time (Morocco) ─────────
-const fmt = (opts) => new Intl.DateTimeFormat("en-GB", { timeZone: TZ, hourCycle: "h23", ...opts });
-function parts(ms) {
-  const p = Object.fromEntries(fmt({ year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(new Date(ms)).map((x) => [x.type, x.value]));
-  return { y: +p.year, m: +p.month, d: +p.day, h: +p.hour, min: +p.minute };
-}
-const dayKey = (ms) => { const p = parts(ms); return `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`; };
-/** Epoch ms of a Morocco wall-clock time. */
-function localTime(key, hhmm) {
-  const [y, m, d] = key.split("-").map(Number);
-  const [h, mi] = hhmm.split(":").map(Number);
-  let t = Date.UTC(y, m - 1, d, h, mi);
-  for (let i = 0; i < 2; i++) { const p = parts(t); t += Date.UTC(y, m - 1, d, h, mi) - Date.UTC(p.y, p.m - 1, p.d, p.h, p.min); }
-  return t;
-}
-const hhmm = (ms) => { const p = parts(ms); return `${String(p.h).padStart(2, "0")}:${String(p.min).padStart(2, "0")}`; };
-const dayName = (ms) => new Intl.DateTimeFormat("ar-u-nu-latn", { timeZone: TZ, weekday: "long" }).format(new Date(ms));
-const when = (ms) => `${dayName(ms)} ${hhmm(ms)}`;
 
 function planDay(key) {
   if (state.days[key]) return;
@@ -85,22 +65,6 @@ async function tg(method, body, form) {
 const say = (text, extra = {}) => tg("sendMessage", { chat_id: CHAT, text, ...extra });
 
 const plain = (t) => t.replace(/\*/g, "");
-const buttons = (id) => ({ inline_keyboard: [
-  [{ text: "✅ موافق", callback_data: `ok:${id}` }, { text: "❌ رفض", callback_data: `no:${id}` }],
-  [{ text: "⏰ أختار أنا وقت النشر", callback_data: `time:${id}` }],
-  [{ text: "🎨 نفس الكلام بشكل آخر", callback_data: `art:${id}` }],
-] });
-/** Times to choose from: now, the next hours of today, and 3 times tomorrow. */
-function timeButtons(id) {
-  const rows = [[{ text: "🚀 الآن", callback_data: `at:${id}:0` }]];
-  const today = dayKey(NOW), tomorrow = dayKey(NOW + 24 * HOUR);
-  const opts = [];
-  for (let h = parts(NOW).h + 1; h <= 23 && opts.length < 8; h++) opts.push({ text: `اليوم ${String(h).padStart(2, "0")}:00`, at: localTime(today, `${h}:00`) });
-  for (const t of ["09:00", "13:00", "20:00"]) opts.push({ text: `غداً ${t}`, at: localTime(tomorrow, t) });
-  for (let i = 0; i < opts.length; i += 3) rows.push(opts.slice(i, i + 3).map((o) => ({ text: o.text, callback_data: `at:${id}:${Math.round(o.at / MIN)}` })));
-  rows.push([{ text: "↩️ رجوع", callback_data: `back:${id}` }]);
-  return { inline_keyboard: rows };
-}
 /** "21:45", "غدا 10:30", "٢١:٤٥" -> epoch ms (a time already passed today = tomorrow). */
 function parseTime(text) {
   const t = text.replace(/[٠-٩]/g, (d) => "٠١٢٣٤٥٦٧٨٩".indexOf(d)).trim();
@@ -294,6 +258,26 @@ async function schedule(c, chosen) {
 }
 
 // ───────── buttons pressed ─────────
+/** The Cloudflare service (worker/) receives the messages when it is set up; its address is the Telegram webhook. */
+let hook = "";
+const hookKey = () => crypto.createHash("sha256").update(`kimo-inbox:${env("TELEGRAM_BOT_TOKEN")}`).digest("hex");
+async function inbox(action, body) {
+  const res = await fetch(hook.replace(/\/tg$/, `/${action}`), { method: "POST", headers: { "x-key": hookKey(), "content-type": "application/json" }, body: JSON.stringify(body) });
+  if (!res.ok) throw new Error(`Inbox ${action}: HTTP ${res.status}`);
+  return res.json();
+}
+async function newUpdates(wait = 0) {
+  if (hook) {
+    const items = await inbox("take", { ack: state.inboxSeq ?? 0 });
+    if (items.length) { state.inboxSeq = items.at(-1).seq; save(); }
+    else if (wait) await new Promise((r) => setTimeout(r, 1500));
+    return items.map((x) => x.update);
+  }
+  const list = await tg("getUpdates", { offset: state.tgOffset, timeout: wait, allowed_updates: ["message", "callback_query"] });
+  if (list.length) { state.tgOffset = list.at(-1).update_id + 1; save(); }
+  return list;
+}
+
 async function onButton(q) {
   const [act, id] = String(q.data ?? "").split(":");
   if (act === "pick") {
@@ -302,7 +286,7 @@ async function onButton(q) {
   }
   const c = state.cards.find((x) => x.id === id);
   const answer = (text) => tg("answerCallbackQuery", { callback_query_id: q.id, text }).catch(() => {});
-  if (!c || c.status !== "pending") return answer("هذه البطاقة لم تعد تنتظر.");
+  if (!c || c.status !== "pending") return hook ? say("هذه البطاقة لم تعد تنتظر.") : answer("هذه البطاقة لم تعد تنتظر.");
   if (act === "ok" || act === "at") {
     const mins = Number(String(q.data).split(":")[2]);
     const chosen = act === "at" ? (mins ? mins * MIN : NOW) : undefined;
@@ -322,10 +306,10 @@ async function onButton(q) {
     if (c.at + LATE_OK > NOW) await makeCard(c.at);
   } else if (act === "time") {
     c.askTime = true; save();
-    await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: timeButtons(c.id) });
+    await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: timeButtons(c.id, NOW) }).catch(() => {});
     await answer("اختر وقتاً، أو اكتبه كرد على البطاقة مثل 21:45 أو غدا 10:30");
   } else if (act === "back") {
-    await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: buttons(c.id) });
+    await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: buttons(c.id) }).catch(() => {});
     await answer("");
   } else if (act === "art" && c.svg) {
     await answer("أصمّم شكلاً جديداً… دقيقة أو دقيقتان 🎨");
@@ -342,20 +326,6 @@ async function onButton(q) {
   }
 }
 
-const NAMES = { vinyl: "💿 أسطوانة", arch: "🕌 قوس مغربي", dunes: "🏜 صحراء", eq: "🎚 ترددات", drive: "🌆 نيون", editorial: "📖 مجلة", waves: "🌊 أمواج", moon: "🌙 قمر",
-  search: "🔍 محرك بحث", lockscreen: "📱 شاشة قفل", receipt: "🧾 فاتورة", battery: "🪫 بطارية", newspaper: "📰 جريدة" };
-const COMMANDS = [
-  ["create", "🎨 تصميم جديد كلياً (يمكنك كتابة فكرة بعده)"],
-  ["designs", "🗂 اختر تصميماً من القائمة"],
-  ["idea", "💡 مقولة عن موضوع تكتبه بعده"],
-  ["new", "✨ بطاقة جديدة الآن"],
-  ["pending", "🕓 البطاقات التي تنتظر موافقتك"],
-  ["approve", "✅ وافق على كل البطاقات المنتظرة"],
-  ["status", "📅 مواعيد اليوم"],
-  ["pause", "⏸ أوقف البطاقات اليومية"],
-  ["resume", "▶️ أعد البطاقات اليومية"],
-  ["help", "❓ شرح الأوامر"],
-];
 /** The menu and the description in Telegram, once (again when the commands change). */
 async function setMenu() {
   const v = COMMANDS.map((c) => c.join(":")).join("|");
@@ -375,6 +345,17 @@ function nextSlot() {
   throw new Error("كل مواعيد الأيام العشرة القادمة لها بطاقات.");
 }
 
+function statusText() {
+  const key = dayKey(NOW);
+  const lines = (state.days[key] ?? []).map((at, i) => {
+    const c = [...state.cards].reverse().find((x) => x.at === at && x.status !== "rejected");
+    const t = c?.postAt && c.postAt !== at ? ` → ${when(c.postAt)}` : "";
+    const st = !c ? "⏳ لم تُرسل بعد" : c.status === "pending" ? "🕓 تنتظر موافقتك" : c.status === "scheduled" ? "✅ مجدولة" : c.status === "expired" ? "⌛ انتهى وقتها" : c.status;
+    return `${i + 1}. ${hhmm(at)} · ${st}${t}`;
+  });
+  return `📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}`;
+}
+
 async function onMessage(m) {
   const t = (m.text ?? "").trim();
   const [, cmd, rest = ""] = t.match(/^\/(\w+)(?:@\w+)?\s*([\s\S]*)$/) ?? [];
@@ -388,10 +369,8 @@ async function onMessage(m) {
     return void await makeCard(nextSlot(), { idea: rest.slice(0, 300) });
   }
   if (cmd === "designs") {
-    const b = ALL_DESIGNS.map((d) => ({ text: NAMES[d] ?? d, callback_data: `pick:${d}` }));
-    const rows = [[{ text: "🎨 اخترع لي تصميماً جديداً", callback_data: "pick:svg" }]];
-    for (let i = 0; i < b.length; i += 2) rows.push(b.slice(i, i + 2));
-    return say("اختر التصميم، وأكتب له نصاً جديداً:", { reply_markup: { inline_keyboard: rows } });
+    const [text, extra] = designsMessage();
+    return say(text, extra);
   }
   if (cmd === "pending") {
     if (!waiting.length) return say("لا توجد بطاقات تنتظر 👌");
@@ -426,19 +405,12 @@ async function onMessage(m) {
     return;
   }
   if (t.startsWith("/status")) {
-    const key = dayKey(NOW);
-    const lines = (state.days[key] ?? []).map((at, i) => {
-      const c = [...state.cards].reverse().find((x) => x.at === at && x.status !== "rejected");
-      const t = c?.postAt && c.postAt !== at ? ` → ${when(c.postAt)}` : "";
-      const st = !c ? "⏳ لم تُرسل بعد" : c.status === "pending" ? "🕓 تنتظر موافقتك" : c.status === "scheduled" ? "✅ مجدولة" : c.status === "expired" ? "⌛ انتهى وقتها" : c.status;
-      return `${i + 1}. ${hhmm(at)} · ${st}${t}`;
-    });
-    await say(`📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}`);
+    await say(statusText());
   } else if (t.startsWith("/new")) {
     const next = nextSlot();
     await makeCard(next);
   } else {
-    await say(`أهلاً 👋 أنا بوت Kimo Sounds.\nأرسل لك 4 بطاقات يومياً، ولا أنشر شيئاً إلا بموافقتك.\n\n${COMMANDS.map(([c, d]) => `/${c}\n${d}`).join("\n\n")}`);
+    await say(HELP);
   }
 }
 
@@ -455,8 +427,8 @@ async function handle(updates) {
 }
 async function main() {
   if (!env("TELEGRAM_BOT_TOKEN")) { console.log("Waiting: add the TELEGRAM_BOT_TOKEN secret."); return; }
-  const updates = await tg("getUpdates", { offset: state.tgOffset, timeout: 0, allowed_updates: ["message", "callback_query"] });
-  if (updates.length) { state.tgOffset = updates[updates.length - 1].update_id + 1; save(); }
+  hook = (await tg("getWebhookInfo")).url ?? "";
+  const updates = await newUpdates();
   const me = await tg("getMe");
   console.log(`Bot @${me.username}: ${updates.length} new update(s), chat id ${CHAT ? "set" : "not set yet"}`);
 
@@ -486,10 +458,9 @@ async function main() {
   // someone is talking to the bot: stay awake until 3 quiet minutes have passed (12 at most)
   if (updates.length && !env("BOT_NOW")) {
     const started = Date.now();
-    for (let last = Date.now(); Date.now() - last < 3 * MIN && Date.now() - started < 12 * MIN; ) {
-      const more = await tg("getUpdates", { offset: state.tgOffset, timeout: 25, allowed_updates: ["message", "callback_query"] });
+    for (let last = Date.now(); Date.now() - last < (Number(env("BOT_QUIET")) || 3 * MIN) && Date.now() - started < 12 * MIN; ) {
+      const more = await newUpdates(25);
       if (!more.length) continue;
-      state.tgOffset = more[more.length - 1].update_id + 1; save();
       NOW = Date.now();
       await handle(more);
       last = Date.now();
@@ -508,4 +479,6 @@ try {
   await main();
 } finally {
   if (changed) fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1) + "\n");
+  // going to sleep: whatever arrived in the last moments starts a new run
+  if (hook) await inbox("done", { ack: state.inboxSeq ?? 0, status: CHAT ? statusText() : "" }).catch((e) => console.error(e.message));
 }
