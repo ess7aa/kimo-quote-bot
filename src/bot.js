@@ -33,8 +33,9 @@ let NOW = Number(env("BOT_NOW")) || Date.now();
 const LEAD = 3 * HOUR;        // the card is sent about 3 hours before its time
 const LEAD_AUTO = 12 * HOUR;  // morning cards post themselves: shown the evening before
 const LATE_OK = 6 * HOUR;     // approved up to 6 hours late: posted right away
-// Morocco time: 2 between 6 and 8 in the morning (posted without asking), 2 in the evening (need a yes).
-const WINDOWS = [["06:00", "06:55"], ["07:05", "08:00"], ["18:00", "20:00"], ["20:30", "22:30"]];
+// Morocco time: 2 between 6 and 10 in the morning (posted without asking), 2 in the evening (need a yes).
+const GAP = 2 * HOUR;         // at least this long between the two morning posts
+const WINDOWS = [["06:00", "07:45"], ["08:00", "10:00"], ["18:00", "20:00"], ["20:30", "22:30"]];
 const THEMES = ["patience", "rising slowly", "night drives", "the sea", "the moon", "healing", "self-trust", "silence",
   "music as medicine", "the long road", "starting again", "quiet strength", "letting go", "home", "the desert", "time"];
 
@@ -52,11 +53,27 @@ const save = () => { changed = true; };
 
 function planDay(key) {
   if (state.days[key]) return;
-  state.days[key] = WINDOWS.map(([a, b]) => {
-    const from = localTime(key, a), to = localTime(key, b);
-    return Math.round((from + Math.random() * (to - from)) / MIN) * MIN;
-  });
+  state.days[key] = WINDOWS.map(([a, b]) => pick(localTime(key, a), localTime(key, b)));
+  state.days[key][1] = secondMorning(key, state.days[key][0]);
   save();
+}
+const pick = (from, to) => Math.round((from + Math.random() * (to - from)) / MIN) * MIN;
+const secondMorning = (key, first) => pick(Math.max(first + GAP, localTime(key, WINDOWS[1][0])), localTime(key, WINDOWS[1][1]));
+/** Days already planned get the new morning times; cards that were sent move with them. */
+async function replanMornings() {
+  for (const key of Object.keys(state.days)) {
+    if (key <= dayKey(NOW)) continue;
+    const old = state.days[key], card = (at) => state.cards.find((c) => c.at === at && (c.status === "pending" || c.status === "scheduled"));
+    if (card(old[1])?.status === "scheduled") continue;
+    const first = card(old[0])?.status === "scheduled" ? old[0] : pick(localTime(key, WINDOWS[0][0]), localTime(key, WINDOWS[0][1]));
+    const fresh = [first, secondMorning(key, first)], moved = [card(old[0]), card(old[1])];
+    state.days[key] = [...fresh, ...old.slice(2)];
+    for (const [i, c] of moved.entries()) {
+      if (!c || c.at === fresh[i]) continue;
+      c.at = fresh[i];
+      if (c.msgId) await tg("editMessageCaption", { chat_id: CHAT, message_id: c.msgId, caption: cardCaption(c), reply_markup: buttons(c.id) }).catch((e) => console.error(e.message));
+    }
+  }
 }
 
 // ───────── Telegram ─────────
@@ -68,7 +85,7 @@ async function tg(method, body, form) {
 }
 const say = (text, extra = {}) => tg("sendMessage", { chat_id: CHAT, text, ...extra });
 
-const isMorning = (at) => hhmm(at) <= "08:00";
+const isMorning = (at) => hhmm(at) <= "10:00";
 const isAuto = (at) => isMorning(at) && !state.autoOff;
 
 // ───────── ready designs ─────────
@@ -433,7 +450,7 @@ async function onMessage(m) {
   if (cmd === "auto") {
     state.autoOff = !state.autoOff; save();
     for (const c of waiting) if (isMorning(c.at)) { if (state.autoOff) delete c.auto; else c.auto = true; }
-    return say(state.autoOff ? "✋ توقف النشر الصباحي التلقائي. صور الصباح تنتظر موافقتك الآن.\nلإعادته: /auto" : "🤖 عاد النشر الصباحي التلقائي: صورتان بين 6 و 8 صباحاً بدون موافقتك.");
+    return say(state.autoOff ? "✋ توقف النشر الصباحي التلقائي. صور الصباح تنتظر موافقتك الآن.\nلإعادته: /auto" : "🤖 عاد النشر الصباحي التلقائي: صورتان بين 6 و 10 صباحاً بدون موافقتك.");
   }
   if (cmd === "pause" || cmd === "resume") {
     state.paused = cmd === "pause"; save();
@@ -489,17 +506,17 @@ async function main() {
   await setMenu().catch((e) => console.error(e.message));
   await handle(updates);
 
-  // the morning posts moved to 6-8 a.m.: give the days already planned new morning times
-  if (state.plan !== 2) {
-    for (const key of Object.keys(state.days)) if (key > dayKey(NOW)) { const old = state.days[key]; delete state.days[key]; planDay(key); state.days[key].splice(2, 2, ...old.slice(2)); }
-    state.plan = 2; save();
+  // the morning posts are now between 6 and 10, two hours apart or more
+  if (state.plan !== 3) {
+    await replanMornings();
+    state.plan = 3; save();
   }
   // plan today and tomorrow, then send the cards whose time is near
   planDay(dayKey(NOW)); planDay(dayKey(NOW + 24 * HOUR));
   for (const at of Object.values(state.days).flat().sort((a, b) => a - b)) {
     const cards = state.cards.filter((c) => c.at === at && c.status !== "rejected");
     const live = cards.find((c) => c.status === "pending" || c.status === "scheduled");
-    if (live?.status === "pending" && live.auto && !state.paused && NOW >= at - 90 * MIN && NOW < at + 2 * HOUR) {
+    if (live?.status === "pending" && live.auto && !state.paused && NOW >= at - 90 * MIN && NOW < at + HOUR) {
       try {
         await schedule(live);
         live.status = "scheduled"; save();
