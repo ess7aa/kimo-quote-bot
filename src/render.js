@@ -19,7 +19,7 @@ const FONTS = [
   ["AbrilFatface-Regular.ttf", "Abril Fatface"], ["AlfaSlabOne-Regular.ttf", "Alfa Slab One"], ["Anton-Regular.ttf", "Anton"], ["Bungee-Regular.ttf", "Bungee"], ["DMSerifDisplay-Regular.ttf", "DM Serif Display"], ["GochiHand-Regular.ttf", "Gochi Hand"], ["Pacifico-Regular.ttf", "Pacifico"], ["PatrickHand-Regular.ttf", "Patrick Hand"], ["PermanentMarker-Regular.ttf", "Permanent Marker"], ["PressStart2P-Regular.ttf", "Press Start 2P"], ["Righteous-Regular.ttf", "Righteous"], ["ShareTechMono-Regular.ttf", "Share Tech Mono"], ["Shrikhand-Regular.ttf", "Shrikhand"], ["SpecialElite-Regular.ttf", "Special Elite"], ["VT323-Regular.ttf", "VT323"],
 ];
 let ready = false;
-function setup() {
+export function setup() {
   if (ready) return;
   for (const [file, name] of FONTS) GlobalFonts.registerFromPath(path.join(ROOT, "fonts", file), name);
   if (fs.existsSync(EMOJI)) GlobalFonts.registerFromPath(EMOJI, "Noto Color Emoji");

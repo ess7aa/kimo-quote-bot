@@ -15,3 +15,6 @@ Look at the designs: `npm ci && npm run preview` (pictures in `preview/`).
 ## Instant answers (optional)
 
 `worker/` is a small Cloudflare Worker (free plan) that receives the Telegram messages, answers at once and starts the bot. Add the secrets `CLOUDFLARE_API_TOKEN` (template "Edit Cloudflare Workers") and `RUN_TOKEN` (GitHub fine-grained token, only this repository, Actions: read and write), then run the workflow "Instant answers (Cloudflare)". Without it the bot reads its messages from Telegram by itself.
+
+## Song posts
+Tuesday, Friday and Sunday, the first evening post is about his own songs: an album of 5 pictures for a feeling, a "which line is you?" picture, one song in 5 pictures, or a playlist. The covers come from kimosounds.com, the ready posts are sealed in `data/songs.bin`, and every line is word for word from the lyrics on the site. A song that is new on the site gets its own post on the next Sunday. `/songs` makes one right away. They always need a yes in Telegram.

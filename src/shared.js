@@ -46,6 +46,7 @@ export const COMMANDS = [
   ["designs", "🗂 اختر تصميماً من القائمة"],
   ["idea", "💡 مقولة عن موضوع تكتبه بعده"],
   ["new", "✨ بطاقة جديدة الآن"],
+  ["songs", "🎵 منشور من أغانيك الآن"],
   ["pending", "🕓 البطاقات التي تنتظر موافقتك"],
   ["approve", "✅ وافق على كل البطاقات المنتظرة"],
   ["status", "📅 مواعيد اليوم"],
@@ -54,7 +55,7 @@ export const COMMANDS = [
   ["resume", "▶️ أعد البطاقات اليومية"],
   ["help", "❓ شرح الأوامر"],
 ];
-export const HELP = `أهلاً 👋 أنا بوت Kimo Sounds.\nكل يوم 4 صور:\n🤖 صورتان بين 6 و 10 صباحاً تُنشران تلقائياً (تراهما في المساء قبلها)\n✅ صورتان في المساء تنتظران موافقتك\n\n${COMMANDS.map(([c, d]) => `/${c}\n${d}`).join("\n\n")}`;
+export const HELP = `أهلاً 👋 أنا بوت Kimo Sounds.\nكل يوم 4 صور:\n🤖 صورتان بين 6 و 10 صباحاً تُنشران تلقائياً (تراهما في المساء قبلها)\n✅ صورتان في المساء تنتظران موافقتك\n🎵 مساء الثلاثاء والجمعة والأحد: منشور من أغانيك\n\n${COMMANDS.map(([c, d]) => `/${c}\n${d}`).join("\n\n")}`;
 export function designsMessage() {
   const b = ALL_DESIGNS.map((d) => ({ text: NAMES[d] ?? d, callback_data: `pick:${d}` }));
   const rows = [[{ text: "🎨 اخترع لي تصميماً جديداً", callback_data: "pick:svg" }]];
