@@ -66,7 +66,7 @@ if (!run.ok) stop(`RUN_TOKEN cannot start the bot (HTTP ${run.status}): it needs
 
 // forget what the bot already read, then let Telegram send everything new to Cloudflare
 if (!(await tg("getWebhookInfo")).url) {
-  const offset = JSON.parse(fs.readFileSync(path.join(here, "..", "data", "state.json"), "utf8")).tgOffset;
+  const last = await tg("getUpdates", { offset: -1, limit: 1, timeout: 0 }), offset = last.length ? last[0].update_id + 1 : 0;
   if (offset) await tg("getUpdates", { offset, limit: 1, timeout: 0 });
 }
 await tg("setWebhook", { url: `${url}/tg`, secret_token: key, allowed_updates: ["message", "callback_query"], max_connections: 1 });

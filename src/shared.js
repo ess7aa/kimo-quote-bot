@@ -49,11 +49,12 @@ export const COMMANDS = [
   ["pending", "🕓 البطاقات التي تنتظر موافقتك"],
   ["approve", "✅ وافق على كل البطاقات المنتظرة"],
   ["status", "📅 مواعيد اليوم"],
+  ["auto", "🤖 تشغيل أو إيقاف النشر الصباحي التلقائي"],
   ["pause", "⏸ أوقف البطاقات اليومية"],
   ["resume", "▶️ أعد البطاقات اليومية"],
   ["help", "❓ شرح الأوامر"],
 ];
-export const HELP = `أهلاً 👋 أنا بوت Kimo Sounds.\nأرسل لك 4 بطاقات يومياً، ولا أنشر شيئاً إلا بموافقتك.\n\n${COMMANDS.map(([c, d]) => `/${c}\n${d}`).join("\n\n")}`;
+export const HELP = `أهلاً 👋 أنا بوت Kimo Sounds.\nكل يوم 4 صور:\n🤖 صورتان بين 6 و 8 صباحاً تُنشران تلقائياً (تراهما في المساء قبلها)\n✅ صورتان في المساء تنتظران موافقتك\n\n${COMMANDS.map(([c, d]) => `/${c}\n${d}`).join("\n\n")}`;
 export function designsMessage() {
   const b = ALL_DESIGNS.map((d) => ({ text: NAMES[d] ?? d, callback_data: `pick:${d}` }));
   const rows = [[{ text: "🎨 اخترع لي تصميماً جديداً", callback_data: "pick:svg" }]];

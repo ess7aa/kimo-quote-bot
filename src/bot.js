@@ -13,10 +13,12 @@ import { DESIGN_NAMES } from "./designs.js";
 import { renderCard } from "./render.js";
 import { SCENES, FIELDS } from "./scenes.js";
 import { invent } from "./invent.js";
+import { open, publicKey, seal } from "./vault.js";
 import { ALL_DESIGNS, COMMANDS, HELP, HOUR, MIN, TZ, buttons, dayKey, designsMessage, hhmm, localTime, timeButtons, when } from "./shared.js";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
-const STATE_FILE = path.join(ROOT, "data", "state.json");
+const STATE_FILE = path.join(ROOT, "data", "state.bin"), OLD_STATE = path.join(ROOT, "data", "state.json"), PUB_FILE = path.join(ROOT, "data", "library.pub");
+const LIBRARY = path.join(ROOT, "library"); // ready designs, sealed; each one is deleted after it is posted or refused
 const EXAMPLES = JSON.parse(fs.readFileSync(path.join(ROOT, "data", "examples.json"), "utf8"));
 
 const env = (k, d = "") => (process.env[k] ?? d).trim();
@@ -29,14 +31,16 @@ const MODEL = env("CLAUDE_MODEL") || "claude-sonnet-5-6";
 let NOW = Number(env("BOT_NOW")) || Date.now();
 
 const LEAD = 3 * HOUR;        // the card is sent about 3 hours before its time
+const LEAD_AUTO = 12 * HOUR;  // morning cards post themselves: shown the evening before
 const LATE_OK = 6 * HOUR;     // approved up to 6 hours late: posted right away
-// Best windows for a world audience of chill / deep house (Morocco time): 2 in the morning, 2 in the evening.
-const WINDOWS = [["08:00", "10:00"], ["11:00", "13:00"], ["18:00", "20:00"], ["20:30", "22:30"]];
+// Morocco time: 2 between 6 and 8 in the morning (posted without asking), 2 in the evening (need a yes).
+const WINDOWS = [["06:00", "06:55"], ["07:05", "08:00"], ["18:00", "20:00"], ["20:30", "22:30"]];
 const THEMES = ["patience", "rising slowly", "night drives", "the sea", "the moon", "healing", "self-trust", "silence",
   "music as medicine", "the long road", "starting again", "quiet strength", "letting go", "home", "the desert", "time"];
 
 // ───────── state ─────────
-const state = fs.existsSync(STATE_FILE) ? JSON.parse(fs.readFileSync(STATE_FILE, "utf8")) : {};
+const TOKEN = env("TELEGRAM_BOT_TOKEN");
+const state = fs.existsSync(STATE_FILE) ? open(TOKEN, fs.readFileSync(STATE_FILE)) : fs.existsSync(OLD_STATE) ? JSON.parse(fs.readFileSync(OLD_STATE, "utf8")) : {};
 state.tgOffset ??= 0;
 state.days ??= {};      // "2027-01-05": [epoch ms of the 4 slots]
 state.cards ??= [];     // every card sent, newest last
@@ -64,6 +68,29 @@ async function tg(method, body, form) {
 }
 const say = (text, extra = {}) => tg("sendMessage", { chat_id: CHAT, text, ...extra });
 
+const isMorning = (at) => hhmm(at) <= "08:00";
+const isAuto = (at) => isMorning(at) && !state.autoOff;
+
+// ───────── ready designs ─────────
+const libFile = (id) => path.join(LIBRARY, `${id}.bin`);
+const libRead = (id) => { try { return open(TOKEN, fs.readFileSync(libFile(id))); } catch { return null; } };
+function libFree() {
+  const busy = new Set(state.cards.filter((c) => c.lib && (c.status === "pending" || c.status === "scheduled")).map((c) => c.lib));
+  return fs.existsSync(LIBRARY) ? fs.readdirSync(LIBRARY).filter((f) => f.endsWith(".bin")).map((f) => f.slice(0, -4)).filter((id) => !busy.has(id)) : [];
+}
+/** A ready design that suits the hour: no "tonight" in the morning, no "good morning" in the evening. */
+function fromLibrary(at) {
+  const wrong = isMorning(at) ? /tonight|night|moon|3 a\.m|stars|dream|sleep/i : /morning/i;
+  for (const id of libFree().sort(() => Math.random() - 0.5)) {
+    const d = libRead(id);
+    if (d && !wrong.test(d.text)) return { lib: id, text: d.text, ar: d.ar, caption: d.caption };
+  }
+  return null;
+}
+/** Used or refused: the design is deleted. */
+function libDrop(c) { if (c.lib) { fs.rmSync(libFile(c.lib), { force: true }); delete c.lib; save(); } }
+const picture = (c) => renderCard(c.lib ? { ...c, svg: libRead(c.lib)?.svg } : c);
+
 const plain = (t) => t.replace(/\*/g, "");
 /** "21:45", "غدا 10:30", "٢١:٤٥" -> epoch ms (a time already passed today = tomorrow). */
 function parseTime(text) {
@@ -78,12 +105,12 @@ function parseTime(text) {
 function cardCaption(c, note = "") {
   const n = (state.days[dayKey(c.at)] ?? []).indexOf(c.at) + 1;
   return [
-    note || `🗓 ${when(c.at)}${n ? ` · المنشور ${n} من 4` : ""}`,
-    "", ...(c.data || c.svg ? [] : [plain(c.text), ""]), `🔤 المعنى: ${c.ar}`, "", "📝 النص الذي سيُنشر:", c.caption,
+    note || `🗓 ${when(c.at)}${n ? ` · المنشور ${n} من 4` : ""}${c.auto ? "\n🤖 تُنشر تلقائياً. إن لم تعجبك اضغط ❌" : ""}`,
+    "", ...(c.data || c.design === "svg" ? [] : [plain(c.text), ""]), `🔤 المعنى: ${c.ar}`, "", "📝 النص الذي سيُنشر:", c.caption,
   ].join("\n").slice(0, 1024);
 }
 async function sendCard(c) {
-  const img = await renderCard(c);
+  const img = await picture(c);
   const form = new FormData();
   form.append("chat_id", CHAT);
   form.append("caption", cardCaption(c));
@@ -193,15 +220,21 @@ function nextDesign() {
 
 /** opts: design (a name, or "svg" for a brand-new one), idea (a subject), words (keep this message). */
 async function makeCard(at, opts = {}) {
-  const design = opts.design ?? nextDesign();
-  const q = design === "svg" ? await invent(ask, { idea: opts.idea, words: opts.words, used: usedList(), designs: [...ALL_DESIGNS, ...state.concepts.slice(-80)] })
+  const ready = opts.design || opts.idea ? null : fromLibrary(at);
+  const design = ready ? "svg" : opts.design ?? nextDesign();
+  const q = ready ? ready : design === "svg" ? await invent(ask, { idea: opts.idea, words: opts.words, used: usedList(), designs: [...ALL_DESIGNS, ...state.concepts.slice(-80)] })
     : SCENES[design] ? await newScene(design, opts.idea) : await newQuote(opts.idea);
   if (q.concept) state.concepts.push(q.concept);
-  const c = { id: Math.random().toString(36).slice(2, 10), at, ...q, design, seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW };
+  const c = { id: Math.random().toString(36).slice(2, 10), at, ...q, design, seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW, ...(isAuto(at) ? { auto: true } : {}) };
   state.cards.push(c);
   state.history.push(c.text);
   save();
   await sendCard(c);
+  if (ready) {
+    const left = libFree().length;
+    if (left <= 8 && !state.libWarned) { state.libWarned = true; save(); await say(`🗃 بقي ${left} تصاميم جاهزة فقط. بعدها أكتب وأصمم بنفسي.`).catch(() => {}); }
+    if (left > 8) state.libWarned = false;
+  }
   return c;
 }
 
@@ -245,7 +278,7 @@ async function uploadImage(jpeg) {
 
 async function schedule(c, chosen) {
   const accountId = await facebookAccount();
-  const url = await uploadImage(await renderCard(c));
+  const url = await uploadImage(await picture(c));
   const at = Math.max(chosen ?? c.at, NOW + 3 * MIN);
   const timing = at > NOW + 5 * MIN ? { scheduledFor: new Date(at).toISOString() } : { publishNow: true };
   const body = { content: c.caption, mediaItems: [{ type: "image", url }], timezone: TZ, ...timing, platforms: [{ platform: "facebook", accountId }] };
@@ -300,7 +333,7 @@ async function onButton(q) {
       await answer("حدث خطأ");
     }
   } else if (act === "no") {
-    c.status = "rejected"; save();
+    c.status = "rejected"; libDrop(c); save();
     await closeCard(c, "❌ مرفوضة · هذه مقولة جديدة 👇");
     await answer("حسناً، مقولة جديدة في الطريق");
     if (c.at + LATE_OK > NOW) await makeCard(c.at);
@@ -311,10 +344,10 @@ async function onButton(q) {
   } else if (act === "back") {
     await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: c.msgId, reply_markup: buttons(c.id) }).catch(() => {});
     await answer("");
-  } else if (act === "art" && c.svg) {
+  } else if (act === "art" && c.design === "svg") {
     await answer("أصمّم شكلاً جديداً… دقيقة أو دقيقتان 🎨");
     await makeCard(c.at, { design: "svg", words: c.text });
-    c.status = "rejected"; save();
+    c.status = "rejected"; libDrop(c); save();
     await closeCard(c, "🎨 تم تغيير التصميم 👇");
   } else if (act === "art") {
     await answer("شكل جديد في الطريق 🎨");
@@ -339,7 +372,7 @@ function nextSlot() {
   for (let i = 0; i < 10; i++) {
     const key = dayKey(NOW + i * 24 * HOUR);
     planDay(key);
-    const at = state.days[key].filter((x) => x > NOW && !state.cards.some((c) => c.at === x && c.status !== "rejected")).sort((a, b) => a - b)[0];
+    const at = state.days[key].filter((x) => x > NOW && !isMorning(x) && !state.cards.some((c) => c.at === x && c.status !== "rejected")).sort((a, b) => a - b)[0];
     if (at) return at;
   }
   throw new Error("كل مواعيد الأيام العشرة القادمة لها بطاقات.");
@@ -350,10 +383,10 @@ function statusText() {
   const lines = (state.days[key] ?? []).map((at, i) => {
     const c = [...state.cards].reverse().find((x) => x.at === at && x.status !== "rejected");
     const t = c?.postAt && c.postAt !== at ? ` → ${when(c.postAt)}` : "";
-    const st = !c ? "⏳ لم تُرسل بعد" : c.status === "pending" ? "🕓 تنتظر موافقتك" : c.status === "scheduled" ? "✅ مجدولة" : c.status === "expired" ? "⌛ انتهى وقتها" : c.status;
+    const st = !c ? (isAuto(at) ? "🤖 تلقائي" : "⏳ لم تُرسل بعد") : c.status === "pending" ? (c.auto ? "🤖 تُنشر تلقائياً" : "🕓 تنتظر موافقتك") : c.status === "scheduled" ? "✅ مجدولة" : c.status === "expired" ? "⌛ انتهى وقتها" : c.status;
     return `${i + 1}. ${hhmm(at)} · ${st}${t}`;
   });
-  return `📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}`;
+  return `📅 منشورات اليوم:\n${lines.join("\n") || "لا شيء"}\n\n🗃 تصاميم جاهزة: ${libFree().length}`;
 }
 
 async function onMessage(m) {
@@ -385,6 +418,11 @@ async function onMessage(m) {
       catch (e) { await say(`⚠️ ${when(c.at)}: ${e.message}`); }
     }
     return say(`✅ تمت جدولة ${ok.length}:\n${ok.join("\n") || "—"}${late.length ? `\n\n${late.length} مضى وقتها، فلم أنشرها. وافق عليها من بطاقتها إن أردت.` : ""}`);
+  }
+  if (cmd === "auto") {
+    state.autoOff = !state.autoOff; save();
+    for (const c of waiting) if (isMorning(c.at)) { if (state.autoOff) delete c.auto; else c.auto = true; }
+    return say(state.autoOff ? "✋ توقف النشر الصباحي التلقائي. صور الصباح تنتظر موافقتك الآن.\nلإعادته: /auto" : "🤖 عاد النشر الصباحي التلقائي: صورتان بين 6 و 8 صباحاً بدون موافقتك.");
   }
   if (cmd === "pause" || cmd === "resume") {
     state.paused = cmd === "pause"; save();
@@ -440,17 +478,33 @@ async function main() {
   await setMenu().catch((e) => console.error(e.message));
   await handle(updates);
 
+  // the morning posts moved to 6-8 a.m.: give the days already planned new morning times
+  if (state.plan !== 2) {
+    for (const key of Object.keys(state.days)) if (key > dayKey(NOW)) { const old = state.days[key]; delete state.days[key]; planDay(key); state.days[key].splice(2, 2, ...old.slice(2)); }
+    state.plan = 2; save();
+  }
   // plan today and tomorrow, then send the cards whose time is near
   planDay(dayKey(NOW)); planDay(dayKey(NOW + 24 * HOUR));
   for (const at of Object.values(state.days).flat().sort((a, b) => a - b)) {
     const cards = state.cards.filter((c) => c.at === at && c.status !== "rejected");
     const live = cards.find((c) => c.status === "pending" || c.status === "scheduled");
+    if (live?.status === "pending" && live.auto && !state.paused && NOW >= at - 90 * MIN && NOW < at + 2 * HOUR) {
+      try {
+        await schedule(live);
+        live.status = "scheduled"; save();
+        await closeCard(live, `🤖 نشر تلقائي · على فيسبوك ${live.postAt <= NOW ? "الآن" : when(live.postAt)}`);
+      } catch (e) {
+        console.error(e);
+        if (!live.told) { live.told = true; save(); await say(`⚠️ لم أستطع نشر صورة الصباح ${hhmm(at)}: ${e.message}\nسأحاول مرة أخرى بعد 10 دقائق.`).catch(() => {}); }
+      }
+      continue;
+    }
     if (live?.status === "pending" && NOW > at + LATE_OK) {
       live.status = "expired"; save();
       await closeCard(live, "⌛ انتهى وقت هذه البطاقة ولم تُنشر.");
       continue;
     }
-    if (!state.paused && !cards.length && NOW >= at - LEAD && NOW < at + HOUR) {
+    if (!state.paused && fs.existsSync(PUB_FILE) && !cards.length && NOW >= at - (isAuto(at) ? LEAD_AUTO : LEAD) && NOW < at + HOUR) {
       try { await makeCard(at); } catch (e) { console.error(e); await say(`⚠️ لم أستطع صنع بطاقة ${hhmm(at)}: ${e.message}`).catch(() => {}); }
     }
   }
@@ -467,6 +521,9 @@ async function main() {
     }
   }
 
+  // posted: the ready design is not needed any more
+  for (const c of state.cards) if (c.lib && c.status === "scheduled" && NOW > c.postAt + 10 * MIN) libDrop(c);
+
   // keep the file small: days and cards of the last 10 days (the quotes stay in history forever)
   const old = NOW - 10 * 24 * HOUR;
   for (const k of Object.keys(state.days)) if (localTime(k, "23:59") < old) { delete state.days[k]; save(); }
@@ -478,7 +535,8 @@ async function main() {
 try {
   await main();
 } finally {
-  if (changed) fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 1) + "\n");
+  if (TOKEN && (changed || fs.existsSync(OLD_STATE))) { fs.writeFileSync(STATE_FILE, seal(publicKey(TOKEN), state)); fs.rmSync(OLD_STATE, { force: true }); }
+  if (TOKEN && !fs.existsSync(PUB_FILE)) fs.writeFileSync(PUB_FILE, publicKey(TOKEN));
   // going to sleep: whatever arrived in the last moments starts a new run
   if (hook) await inbox("done", { ack: state.inboxSeq ?? 0, status: CHAT ? statusText() : "" }).catch((e) => console.error(e.message));
 }
