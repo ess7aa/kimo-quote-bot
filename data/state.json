@@ -63,12 +63,28 @@
    "askTime": true,
    "zernioId": "6b36af8f31f4ba8825996416",
    "postAt": 1798747200000
+  },
+  {
+   "id": "edu8extp",
+   "at": 1798804560000,
+   "text": "The shore breaks every *wave*.\nThe sea doesn't argue.\nIt just sends *another*.",
+   "ar": "الشاطئ يكسر كل موجة. والبحر لا يجادل، بل يرسل موجة أخرى فحسب.",
+   "caption": "For anyone who has to start again today. 🌊\nWhat are you sending back out into the world?\n#KimoSounds #DeepHouse #MelodicHouse #NeverGiveUp",
+   "design": "moon",
+   "seed": 457719457,
+   "status": "scheduled",
+   "created": 1798747452815,
+   "msgId": 18,
+   "askTime": true,
+   "zernioId": "6b36b566b678d5ecb1597e31",
+   "postAt": 1798758000000
   }
  ],
  "history": [
   "Your wounds are not a *ceiling.*\nThey are the crack where the light\ngets in *slowly.*",
   "The sea never asks the moon for *permission* to *rise.*\nNeither should you.",
-  "how long until I Did you mean: how far have I already come?"
+  "how long until I Did you mean: how far have I already come?",
+  "The shore breaks every *wave*.\nThe sea doesn't argue.\nIt just sends *another*."
  ],
  "designs": [
   "drive",
@@ -86,9 +102,9 @@
   "arch",
   "lockscreen",
   "battery",
-  "editorial",
-  "moon"
+  "editorial"
  ],
  "menu": "create:🎨 تصميم جديد كلياً (يمكنك كتابة فكرة بعده)|designs:🗂 اختر تصميماً من القائمة|idea:💡 مقولة عن موضوع تكتبه بعده|new:✨ بطاقة جديدة الآن|pending:🕓 البطاقات التي تنتظر موافقتك|approve:✅ وافق على كل البطاقات المنتظرة|status:📅 مواعيد اليوم|pause:⏸ أوقف البطاقات اليومية|resume:▶️ أعد البطاقات اليومية|help:❓ شرح الأوامر",
- "fbAccount": "6b1f2a67df46c25c05092122"
+ "fbAccount": "6b1f2a67df46c25c05092122",
+ "inboxSeq": 1798747492033
 }
