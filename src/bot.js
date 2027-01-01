@@ -229,7 +229,7 @@ async function nextSongPost(types, allowNew = true) {
 async function makeSongs(at, types) {
   const p = await nextSongPost(types);
   if (!p) return null;
-  const c = { id: Math.random().toString(36).slice(2, 10), at, song: p, design: "songs", text: p.title, ar: p.ar, caption: `${p.caption}\n\n${p.items.length > 1 && p.type !== "song" ? "All the songs" : "The full song"}: kimosounds.com\n${songTags(p)}`, seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW };
+  const c = { id: Math.random().toString(36).slice(2, 10), at, song: p, design: "songs", text: p.title, ar: p.ar, caption: `${p.caption}\n\n${songTags(p)}`, seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW };
   await sendSongs(c); // when a cover cannot be read nothing is remembered
   state.cards.push(c); state.songsUsed.push(p.id);
   if (types.length > 1) state.lastSunday = p.type;
