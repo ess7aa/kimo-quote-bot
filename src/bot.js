@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
+import { retag } from "./tags.js";
 import { DESIGN_NAMES } from "./designs.js";
 import { SITE, carouselOf, renderSongs, siteSongs, songPage } from "./songs.js";
 import { renderCard } from "./render.js";
@@ -169,7 +170,7 @@ function songDay(at) {
   return SONG_DAYS[new Date(`${key}T12:00:00Z`).getUTCDay()] ?? null;
 }
 const songFile = () => (fs.existsSync(SONG_FILE) ? open(TOKEN, fs.readFileSync(SONG_FILE)) : { posts: [], known: [] });
-function songTags(p) { return { album: "#KimoSounds #DeepHouse #SongsForTheSoul", vote: "#KimoSounds #DeepHouse #WhichOneAreYou", list: "#KimoSounds #Playlist #MelodicHouse", song: "#KimoSounds #Lyrics #DeepHouse" }[p.type]; }
+function songTags(p) { return { album: "#KimoSounds #SongsForTheSoul #FeelEveryWord", vote: "#KimoSounds #WhichOneAreYou #WordsThatHeal", list: "#KimoSounds #SaveThisPlaylist #MusicHeals", song: "#KimoSounds #SongLyrics #FeelEveryWord" }[p.type]; }
 
 /** Five lines of one song, chosen by Claude but always word for word from the site. */
 async function songFromSite(k, isNew) {
@@ -286,7 +287,7 @@ A great Kimo Sounds quote:
 
 For each quote also give:
 - "ar": its meaning in natural Arabic (for the artist only),
-- "caption": the Facebook text: one short warm line in English (not the quote again), an optional question to invite comments, then 3 to 5 hashtags on the last line, always including #KimoSounds.
+- "caption": the Facebook text: one short warm line in English (not the quote again), an optional question to invite comments, then 4 hashtags on the last line: #KimoSounds and three about the feeling or subject of the picture, never about a music genre.
 
 Return 3 different candidates and the index (0-2) of the most beautiful one in "best".`;
 
@@ -334,7 +335,7 @@ The post must make people stop, feel seen, and want to share it. Simple English 
 
 Also give:
 - "ar": a natural Arabic translation of everything written on the picture (for the artist only),
-- "caption": the Facebook text, in a different style from a usual caption: one or two short warm lines with 1 or 2 emojis, then 3 to 5 hashtags on the last line, always including #KimoSounds.`;
+- "caption": the Facebook text, in a different style from a usual caption: one or two short warm lines with 1 or 2 emojis, then 4 hashtags on the last line: #KimoSounds and three about the feeling or subject of the picture, never about a music genre.`;
 
 /** The fields of an everyday design (search, lock screen, receipt...). */
 async function newScene(design, idea) {
@@ -365,6 +366,7 @@ async function makeCard(at, opts = {}) {
   const design = ready ? "svg" : opts.design ?? nextDesign();
   const q = ready ? ready : design === "svg" ? await invent(ask, { idea: opts.idea, words: opts.words, used: usedList(), designs: [...ALL_DESIGNS, ...state.concepts.slice(-80)] })
     : SCENES[design] ? await newScene(design, opts.idea) : await newQuote(opts.idea);
+  q.caption = retag(q.caption, q.text);
   if (q.concept) state.concepts.push(q.concept);
   const c = { id: Math.random().toString(36).slice(2, 10), at, ...q, design, seed: Math.floor(Math.random() * 1e9), status: "pending", created: NOW, ...(isAuto(at) ? { auto: true } : {}) };
   state.cards.push(c);
@@ -724,6 +726,8 @@ async function main() {
   }
   if (!state.siteOk) { const r = await fetch(`${SITE}/c/rise-slow-l.webp`).catch((e) => ({ status: e.message })); console.log(`Covers on the site: ${r.status}`); if (r.status === 200) { state.siteOk = true; save(); } }
   await setMenu().catch((e) => console.error(e.message));
+  // cards made before the hashtag rule: same text, hashtags about the picture
+  for (const c of state.cards) if (c.status === "pending" && /#\w*house\b/i.test(c.caption ?? "")) c.caption = c.song ? `${c.song.caption}\n\n${songTags(c.song)}` : retag(c.caption, plain(c.text));
   await handle(updates);
   if (["preview", "trial"].includes(env("BOT_TASK"))) await previewCarousel(env("BOT_TASK") === "trial").catch((e) => { console.error(e.message); return say(`⚠️ ${e.message}`); });
 

@@ -19,7 +19,7 @@ Draw it as one complete SVG:
 - Rich, polished work: depth, light, texture, a clear focal point, a confident palette.`;
 
 const WORDS = { concept: str, words: str, ar: str, caption: str, svg: str };
-const ABOUT = `"concept": 3 to 6 words naming the idea. "words": all the English words of the picture. "ar": their natural Arabic translation. "caption": the Facebook text, one or two short warm lines with 1 or 2 emoji, then 3 to 5 hashtags on the last line, always with #KimoSounds.`;
+const ABOUT = `"concept": 3 to 6 words naming the idea. "words": all the English words of the picture. "ar": their natural Arabic translation. "caption": the Facebook text, one or two short warm lines with 1 or 2 emoji, then 4 hashtags on the last line: #KimoSounds and three about the feeling or subject of the picture, never about a music genre.`;
 
 /** Drawing only: nothing that runs or loads anything. */
 export function cleanSvg(svg) {
