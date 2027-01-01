@@ -629,7 +629,7 @@ function nextSlot() {
   for (let i = 0; i < 10; i++) {
     const key = dayKey(NOW + i * 24 * HOUR);
     planDay(key);
-    const at = state.days[key].filter((x) => x > NOW && !isMorning(x) && !state.cards.some((c) => c.at === x && c.status !== "rejected")).sort((a, b) => a - b)[0];
+    const at = state.days[key].filter((x) => x > NOW && !isMorning(x) && !isNoon(x) && !songDay(x) && !state.cards.some((c) => c.at === x && c.status !== "rejected")).sort((a, b) => a - b)[0];
     if (at) return at;
   }
   throw new Error("كل مواعيد الأيام العشرة القادمة لها بطاقات.");
@@ -770,6 +770,14 @@ async function main() {
         if (!live.told) { live.told = true; save(); await say(`⚠️ لم أستطع نشر صورة الصباح ${hhmm(at)}: ${e.message}\nسأحاول مرة أخرى بعد 10 دقائق.`).catch(() => {}); }
       }
       continue;
+    }
+    // sent long ago and still waiting: bring it back to the bottom of the chat before its time
+    if (live?.status === "pending" && !live.auto && !live.nudged && !state.paused && NOW >= at - 50 * MIN && NOW < at + 30 * MIN) {
+      live.nudged = true; save();
+      try {
+        await say(`⏰ هذه البطاقة موعدها ${hhmm(at)} وما زالت تنتظر موافقتك 👇`);
+        if (NOW - live.created > HOUR) { await removeCard(live).catch(() => {}); await sendCard(live); }
+      } catch (e) { console.error(e.message); }
     }
     if (live?.status === "pending" && NOW > at + LATE_OK) {
       live.status = "expired"; save();
