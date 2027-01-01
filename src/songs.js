@@ -146,8 +146,8 @@ function list(g, cs, p, o) {
 /** The cards of a Facebook carousel (same order as the pictures): every card opens its song on the site. */
 export function carouselOf(p) {
   if (p.type !== "album" && p.type !== "song") return null;
-  const home = "https://kimosounds.com", song = (it) => ({ link: `${home}/songs/${it.k}/`, name: it.name, description: "Listen on kimosounds.com" });
-  const first = p.type === "album" ? [{ link: p.link ?? `${home}/`, name: p.title.replace(/^./, (x) => x.toUpperCase()), description: "kimosounds.com" }] : [];
+  const home = "https://kimosounds.com", song = (it) => ({ link: `${home}/songs/${it.k}/`, name: it.name, description: "Tap to listen 🎧" });
+  const first = p.type === "album" ? [{ link: p.link ?? `${home}/`, name: p.title.replace(/^./, (x) => x.toUpperCase()), description: "Swipe and listen 🎧" }] : [];
   return { carouselCards: [...first, ...p.items.map(song)], carouselLink: p.type === "album" ? p.link ?? `${home}/` : song(p.items[0]).link };
 }
 
