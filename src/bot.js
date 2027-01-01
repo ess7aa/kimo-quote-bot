@@ -725,7 +725,7 @@ async function main() {
   await handle(updates);
   if (env("BOT_TASK") === "inspect") { // read only; this log is public: no ids, names or links
     for (const base of [ZERNIO_V2, ZERNIO]) {
-      const r = await zfetch("GET", `${base}/posts?limit=10`), list = Object.values(r.data ?? {}).find(Array.isArray) ?? [];
+      const r = await zfetch("GET", `${base}/posts?limit=100`), list = Object.values(r.data ?? {}).find(Array.isArray) ?? [];
       console.log(`Inspect list: keys ${Object.keys(r.data ?? {})} count ${list.length} newest ${list.map((x) => x.createdAt).sort().at(-1)} fields ${Object.keys(list[0] ?? {})}`);
       const p = (Array.isArray(list) ? list : []).find((x) => JSON.stringify(x).includes("TEST ·")), on = p?.platforms?.[0] ?? {}, o = on.platformOptions ?? on.platformSpecificData ?? {};
       console.log(`Inspect ${base.slice(-2)}: ${r.status} found ${!!p} status ${p?.status} media ${p?.mediaItems?.length} types ${(p?.mediaItems ?? []).map((m) => m.type)} options ${Object.keys(o)} cards ${o.carouselCards?.length} draft ${o.draft} link ${String(on.platformPostUrl ?? "none").replace(/\d{4,}/g, "N")} error ${JSON.stringify(on.error ?? on.errorMessage ?? null)?.slice(0, 200)}`);
