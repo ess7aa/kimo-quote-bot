@@ -723,6 +723,14 @@ async function main() {
   if (!state.siteOk) { const r = await fetch(`${SITE}/c/rise-slow-l.webp`).catch((e) => ({ status: e.message })); console.log(`Covers on the site: ${r.status}`); if (r.status === 200) { state.siteOk = true; save(); } }
   await setMenu().catch((e) => console.error(e.message));
   await handle(updates);
+  if (env("BOT_TASK") === "inspect") { // read only; this log is public: no ids, names or links
+    for (const base of [ZERNIO_V2, ZERNIO]) {
+      const r = await zfetch("GET", `${base}/posts?limit=10`), list = r.data.data ?? r.data.posts ?? r.data.items ?? [];
+      const p = (Array.isArray(list) ? list : []).find((x) => String(x.content ?? "").startsWith("TEST ·")), on = p?.platforms?.[0] ?? {}, o = on.platformOptions ?? on.platformSpecificData ?? {};
+      console.log(`Inspect ${base.slice(-2)}: ${r.status} found ${!!p} status ${p?.status} media ${p?.mediaItems?.length} types ${(p?.mediaItems ?? []).map((m) => m.type)} options ${Object.keys(o)} cards ${o.carouselCards?.length} draft ${o.draft} link ${String(on.platformPostUrl ?? "none").replace(/\d{4,}/g, "N")} error ${JSON.stringify(on.error ?? on.errorMessage ?? null)?.slice(0, 200)}`);
+      if (base === ZERNIO_V2 && p) { const m = await fetch(p.mediaItems?.[0]?.url ?? "").catch((e) => ({ status: e.message })); console.log(`Inspect picture: ${m.status} ${m.headers?.get("content-type")}`); }
+    }
+  }
   if (env("BOT_TASK") === "preview") await previewCarousel().catch((e) => { console.error(e.message); return say(`⚠️ ${e.message}`); });
 
   // the morning posts are now between 6 and 10, two hours apart or more
