@@ -56,7 +56,7 @@ export const COMMANDS = [
   ["resume", "▶️ أعد البطاقات اليومية"],
   ["help", "❓ شرح الأوامر"],
 ];
-export const HELP = `أهلاً 👋 أنا بوت Kimo Sounds.\nكل يوم 4 صور:\n🤖 صورتان بين 6 و 10 صباحاً تُنشران تلقائياً (تراهما في المساء قبلها)\n✅ صورتان في المساء تنتظران موافقتك\n🎵 مساء الثلاثاء والجمعة والأحد: منشور من أغانيك\n\n${COMMANDS.map(([c, d]) => `/${c}\n${d}`).join("\n\n")}`;
+export const HELP = `أهلاً 👋 أنا بوت Kimo Sounds.\nكل يوم 5 صور:\n🤖 صورتان بين 6 و 10 صباحاً تُنشران تلقائياً (تراهما في المساء قبلها)\n💬 صورة «سألوني… قلت» بين 2 و 5 مساءً تنتظر موافقتك\n✅ صورتان في المساء تنتظران موافقتك\n🎵 مساء الثلاثاء والجمعة والأحد: منشور من أغانيك\n\n${COMMANDS.map(([c, d]) => `/${c}\n${d}`).join("\n\n")}`;
 export function designsMessage() {
   const b = ALL_DESIGNS.map((d) => ({ text: NAMES[d] ?? d, callback_data: `pick:${d}` }));
   const rows = [[{ text: "🎨 اخترع لي تصميماً جديداً", callback_data: "pick:svg" }]];

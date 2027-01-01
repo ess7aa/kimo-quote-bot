@@ -37,9 +37,10 @@ let NOW = Number(env("BOT_NOW")) || Date.now();
 const LEAD = 3 * HOUR;        // the card is sent about 3 hours before its time
 const LEAD_AUTO = 12 * HOUR;  // morning cards post themselves: shown the evening before
 const LATE_OK = 6 * HOUR;     // approved up to 6 hours late: posted right away
-// Morocco time: 2 between 6 and 10 in the morning (posted without asking), 2 in the evening (need a yes).
+// Morocco time: 2 between 6 and 10 in the morning (posted without asking), 2 in the evening and 1 between 2 and 5 (need a yes).
 const GAP = 2 * HOUR;         // at least this long between the two morning posts
 const WINDOWS = [["06:00", "07:45"], ["08:00", "10:00"], ["18:00", "20:00"], ["20:30", "22:30"]];
+const NOON = ["14:00", "17:00"]; // the 5th slot (last in the list): only "they asked me… I said…" pictures
 const THEMES = ["patience", "rising slowly", "night drives", "the sea", "the moon", "healing", "self-trust", "silence",
   "music as medicine", "the long road", "starting again", "quiet strength", "letting go", "home", "the desert", "time"];
 
@@ -56,13 +57,21 @@ let changed = false;
 const save = () => { changed = true; };
 
 function planDay(key) {
-  if (state.days[key]) return;
+  if (state.days[key]) {
+    // days planned before the afternoon post existed
+    if (state.days[key].length === 4 && localTime(key, NOON[0]) > NOW) { state.days[key].push(noonTime(key)); save(); }
+    return;
+  }
   state.days[key] = WINDOWS.map(([a, b]) => pick(localTime(key, a), localTime(key, b)));
   state.days[key][1] = secondMorning(key, state.days[key][0]);
+  state.days[key].push(noonTime(key));
   save();
 }
 const pick = (from, to) => Math.round((from + Math.random() * (to - from)) / MIN) * MIN;
 const secondMorning = (key, first) => pick(Math.max(first + GAP, localTime(key, WINDOWS[1][0])), localTime(key, WINDOWS[1][1]));
+/** Between 2 and 5, and at least two hours before the first evening post. */
+const noonTime = (key) => pick(localTime(key, NOON[0]), Math.min(localTime(key, NOON[1]), state.days[key][2] - GAP));
+const isNoon = (at) => state.days[dayKey(at)]?.[4] === at;
 /** Days already planned get the new morning times; cards that were sent move with them. */
 async function replanMornings() {
   for (const key of Object.keys(state.days)) {
@@ -100,7 +109,7 @@ function libFree() {
   return fs.existsSync(LIBRARY) ? fs.readdirSync(LIBRARY).filter((f) => f.endsWith(".bin")).map((f) => f.slice(0, -4)).filter((id) => !busy.has(id)) : [];
 }
 // the file name starts with the group: library/<group>-<id>.bin (the first ones have no group)
-const GROUPS = { morning: "🌅 صباح", music: "🎵 موسيقى", nature: "🌿 طبيعة وسفر", evening: "🏠 بيت ومساء", mix: "✨ منوّعة", new: "🆕 جديدة" };
+const GROUPS = { talk: "💬 سألوني… قلت", morning: "🌅 صباح", music: "🎵 موسيقى", nature: "🌿 طبيعة وسفر", evening: "🏠 بيت ومساء", mix: "✨ منوّعة", new: "🆕 جديدة" };
 const groupOf = (id) => (id.includes("-") ? id.split("-")[0] : "mix");
 function libText() {
   const n = {}, ids = libFree();
@@ -109,11 +118,13 @@ function libText() {
 }
 /** A ready design that suits the hour: no "tonight" in the morning, no "good morning" in the evening. */
 function fromLibrary(at) {
+  const talks = libFree().filter((x) => groupOf(x) === "talk").sort(() => Math.random() - 0.5);
+  if (isNoon(at)) for (const id of talks) { const d = libRead(id); if (d) return { lib: id, text: d.text, ar: d.ar, caption: d.caption }; }
   const wrong = isMorning(at) ? /tonight|night|moon|3 a\.m|stars|dream|sleep/i : /morning/i;
   const not = isMorning(at) ? "evening" : "morning";
   // a different group than the card before, when there is one
   const same = (id) => (groupOf(id) === state.lastGroup ? 1 : 0);
-  for (const id of libFree().filter((x) => groupOf(x) !== not).map((x) => [x, same(x) + Math.random()]).sort((a, b) => a[1] - b[1]).map((x) => x[0])) {
+  for (const id of libFree().filter((x) => groupOf(x) !== not && groupOf(x) !== "talk").map((x) => [x, same(x) + Math.random()]).sort((a, b) => a[1] - b[1]).map((x) => x[0])) {
     const d = libRead(id);
     if (d && !wrong.test(d.text)) { state.lastGroup = groupOf(id); return { lib: id, text: d.text, ar: d.ar, caption: d.caption }; }
   }
@@ -135,9 +146,9 @@ function parseTime(text) {
   return at;
 }
 function cardCaption(c, note = "") {
-  const n = (state.days[dayKey(c.at)] ?? []).indexOf(c.at) + 1;
+  const n = [...(state.days[dayKey(c.at)] ?? [])].sort((a, b) => a - b).indexOf(c.at) + 1;
   return [
-    note || `🗓 ${when(c.at)}${n ? ` · المنشور ${n} من 4` : ""}${c.auto ? "\n🤖 تُنشر تلقائياً. إن لم تعجبك اضغط ❌" : ""}`,
+    note || `🗓 ${when(c.at)}${n ? ` · المنشور ${n} من ${state.days[dayKey(c.at)].length}` : ""}${c.auto ? "\n🤖 تُنشر تلقائياً. إن لم تعجبك اضغط ❌" : ""}`,
     "", ...(c.data || c.design === "svg" ? [] : [plain(c.text), ""]), `🔤 المعنى: ${c.ar}`, "", "📝 النص الذي سيُنشر:", c.caption,
   ].join("\n").slice(0, 1024);
 }
@@ -485,9 +496,13 @@ async function checkPosts() {
 const LOW = 30, BATCH = 30; // about a week of pictures
 const PRICE = 0.1;          // dollars for one design (writing, drawing and one look at the result)
 const refillButtons = { reply_markup: { inline_keyboard: [[{ text: `✅ أنشئ ${BATCH} تصميماً (≈ ${Math.round(BATCH * PRICE)} دولار)`, callback_data: `refill:${BATCH}` }], [{ text: "10 فقط (≈ 1 دولار)", callback_data: "refill:10" }, { text: "⏳ ذكّرني لاحقاً", callback_data: "refill:0" }]] } };
-const refillText = () => `🔔 تذكير: بقي ${libFree().length} تصميماً جاهزاً فقط، أي حوالي ${Math.max(1, Math.round(libFree().length / 3.6))} أيام.\n\nاضغط الزر وأصنع لك تصاميم جديدة تلقائياً، ثم أرسل لك صورها.\nأو اطلب من Claude دفعة جديدة كما فعلنا من قبل.\n\nإن لم تضغط فلن يتوقف النشر: أستعمل الأشكال البسيطة.`;
+const usual = () => libFree().filter((x) => groupOf(x) !== "talk"); // the afternoon pictures have their own slot
+const refillText = () => `🔔 تذكير: بقي ${usual().length} تصميماً جاهزاً فقط، أي حوالي ${Math.max(1, Math.round(usual().length / 3.6))} أيام.\n\nاضغط الزر وأصنع لك تصاميم جديدة تلقائياً، ثم أرسل لك صورها.\nأو اطلب من Claude دفعة جديدة كما فعلنا من قبل.\n\nإن لم تضغط فلن يتوقف النشر: أستعمل الأشكال البسيطة.`;
 async function remind() {
-  const left = libFree().length, hour = hhmm(NOW);
+  const left = usual().length, hour = hhmm(NOW);
+  const talks = libFree().length - left;
+  if (talks > 5) delete state.talkTold;
+  else if (!state.talkTold && hour >= "10:00" && hour <= "21:00") { state.talkTold = true; save(); await say(`💬 بقي ${talks} من صور «سألوني… قلت». اطلب من Claude أن يصنع لك غيرها. وعندما تنتهي أضع مكانها صورة عادية.`); }
   if (left > LOW || state.refill?.left || hour < "10:00" || hour > "21:00" || NOW < (state.remindAt ?? 0)) return;
   state.remindAt = NOW + 3 * 24 * HOUR; save();
   await say(refillText(), refillButtons);
@@ -606,7 +621,7 @@ async function setMenu() {
   const v = COMMANDS.map((c) => c.join(":")).join("|");
   if (state.menu === v) return;
   await tg("setMyCommands", { commands: COMMANDS.map(([command, description]) => ({ command, description })) });
-  await tg("setMyDescription", { description: "بوت Kimo Sounds: يكتب ويصمّم 4 منشورات يومياً، وينشرها على فيسبوك بعد موافقتك." }).catch(() => {});
+  await tg("setMyDescription", { description: "بوت Kimo Sounds: يكتب ويصمّم 5 منشورات يومياً، وينشرها على فيسبوك بعد موافقتك." }).catch(() => {});
   state.menu = v; save();
 }
 /** The next posting time that has no card yet (looks up to 10 days ahead). */
@@ -622,7 +637,7 @@ function nextSlot() {
 
 function statusText() {
   const key = dayKey(NOW);
-  const lines = (state.days[key] ?? []).map((at, i) => {
+  const lines = [...(state.days[key] ?? [])].sort((a, b) => a - b).map((at, i) => {
     const c = [...state.cards].reverse().find((x) => x.at === at && x.status !== "rejected");
     const t = c?.postAt && c.postAt !== at ? ` → ${when(c.postAt)}` : "";
     const st = !c ? (isAuto(at) ? "🤖 تلقائي" : "⏳ لم تُرسل بعد") : c.status === "pending" ? (c.auto ? "🤖 تُنشر تلقائياً" : "🕓 تنتظر موافقتك") : c.status === "scheduled" ? "✅ مجدولة" : c.status === "expired" ? "⌛ انتهى وقتها" : c.status;

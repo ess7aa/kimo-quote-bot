@@ -25,6 +25,6 @@ export function retag(caption, text) {
   const own = THEMES.map(([re, tag]) => [text.search(re), tag]).filter(([i]) => i >= 0).sort((a, b) => a[0] - b[0]).map(([, tag]) => tag).slice(0, 2);
   const kept = all.filter((t) => !GENRE.test(t) && !/^#kimosounds$/i.test(t));
   const fill = FILL[[...text].reduce((n, ch) => n + ch.charCodeAt(0), 0) % FILL.length];
-  const seen = new Set(), tags = ["#KimoSounds", ...own, fill, ...kept].filter((t) => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase())).slice(0, 4);
+  const seen = new Set(), tags = ["#KimoSounds", ...own, ...kept, fill].filter((t) => !seen.has(t.toLowerCase()) && seen.add(t.toLowerCase())).slice(0, 4);
   return `${body}\n\n${tags.join(" ")}`;
 }
