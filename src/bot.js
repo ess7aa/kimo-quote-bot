@@ -4,6 +4,7 @@
 //  3. before each time, writes a new quote with Claude, draws a card and sends it to Telegram,
 //  4. an approved card is scheduled on the Facebook page through Zernio.
 // Everything it remembers is in data/state.json (committed back by the workflow).
+import "./net.js"; // first: retries for every request below
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
