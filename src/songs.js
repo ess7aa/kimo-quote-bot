@@ -3,7 +3,8 @@ import { createCanvas, loadImage } from "@napi-rs/canvas";
 import { rng, setup } from "./render.js";
 
 export const SITE = process.env.SONGS_SITE || "https://kimosounds.com";
-const W = 1080, H = 1350;
+const W = 1080;
+let H = 1350; // 1080 while the square cards of a carousel are drawn
 
 // ───────── small tools ─────────
 const covers = new Map();
@@ -74,60 +75,39 @@ function text(g, t, x, y, w, h, font, size, color, { align = "center", lh = 1.18
 }
 const FONT = ["Montserrat Bold", "DM Serif Display", "Abril Fatface", "Playfair Display", "Montserrat Bold", "DM Serif Display"];
 const foot = (g, color, y = 1306) => { g.save(); g.font = '34px "Montserrat"'; g.fillStyle = color; g.textAlign = "center"; g.fillText("kimosounds.com", W / 2, y); g.restore(); };
-function dots(g, i, n, on, off, y = 1238) { for (let j = 0; j < n; j++) { const w = j === i ? 44 : 14, x = W / 2 - (n * 32) / 2 + j * 32 + (j > i ? 30 : 0) - 15; g.fillStyle = j === i ? on : off; rr(g, x, y, w, 14, 7); g.fill(); } }
 
-// ───────── one song per picture: five looks ─────────
-const LOOKS = [
-  // the cover glowing on its own blurred light
-  (g, c, it, n, o) => { blurred(g, c.img, 0.5); art(g, c.img, 200, 80, 680); text(g, it.line, 540, 800, 960, 290, o.font, 84, "#fff", { shadow: true }); text(g, it.name, 540, 1115, 900, 90, "Montserrat Bold", 50, "#ffd98a", { shadow: true }); dots(g, n, o.n, "#fff", "rgba(255,255,255,.4)"); foot(g, "rgba(255,255,255,.85)"); },
-  // paper and a printed photo
-  (g, c, it, n, o) => { grad(g, hsl(c.hue, 55, 94), hsl(c.hue + 20, 60, 86)); text(g, it.line, 540, 70, 940, 330, o.font, 92, hsl(c.hue, 60, 16)); art(g, c.img, 235, 425, 610, { frame: 26, turn: n % 2 ? 3 : -3, shadow: 0.3 }); text(g, it.name, 540, 1150, 900, 76, "Montserrat Bold", 50, hsl(c.hue, 65, 30)); dots(g, n, o.n, hsl(c.hue, 65, 30), hsl(c.hue, 40, 74), 1240); foot(g, hsl(c.hue, 50, 28)); },
-  // the cover fills the top and melts into its colour
+// ───────── one song per card: five looks, square for the Facebook carousel ─────────
+const SQUARE = [
+  (g, c, it, n, o) => { blurred(g, c.img, 0.5); art(g, c.img, 270, 46, 540); text(g, it.line, 540, 620, 970, 280, o.font, 88, "#fff", { shadow: true }); text(g, it.name, 540, 908, 900, 84, "Montserrat Bold", 52, "#ffd98a", { shadow: true }); foot(g, "rgba(255,255,255,.85)", 1044); },
+  (g, c, it, n, o) => { grad(g, hsl(c.hue, 55, 94), hsl(c.hue + 20, 60, 86)); text(g, it.line, 540, 40, 970, 280, o.font, 92, hsl(c.hue, 60, 16)); art(g, c.img, 295, 360, 490, { frame: 22, turn: n % 2 ? 3 : -3, shadow: 0.3 }); text(g, it.name, 540, 926, 900, 74, "Montserrat Bold", 52, hsl(c.hue, 65, 30)); foot(g, hsl(c.hue, 50, 28), 1048); },
   (g, c, it, n, o) => {
-    const dark = hsl(c.hue, 48, 11); g.fillStyle = dark; g.fillRect(0, 0, W, H); g.drawImage(c.img, 0, 0, W, W);
-    const f = g.createLinearGradient(0, 600, 0, 1000); f.addColorStop(0, hsl(c.hue, 48, 11, 0)); f.addColorStop(0.92, dark); g.fillStyle = f; g.fillRect(0, 600, W, 481);
-    text(g, it.line, 540, 830, 970, 290, o.font, 88, "#fff", { shadow: true }); text(g, it.name, 540, 1130, 900, 80, "Montserrat Bold", 50, hsl(c.hue, 85, 76)); dots(g, n, o.n, "#fff", "rgba(255,255,255,.35)"); foot(g, "rgba(255,255,255,.85)");
+    const dark = hsl(c.hue, 48, 11); g.drawImage(c.img, 0, 0, W, W);
+    const f = g.createLinearGradient(0, 400, 0, 780); f.addColorStop(0, hsl(c.hue, 48, 11, 0)); f.addColorStop(1, hsl(c.hue, 48, 11, 0.94)); g.fillStyle = f; g.fillRect(0, 400, W, 681);
+    text(g, it.line, 540, 640, 980, 270, o.font, 92, "#fff", { shadow: true }); text(g, it.name, 540, 912, 900, 80, "Montserrat Bold", 52, hsl(c.hue, 85, 78), { shadow: true }); foot(g, "rgba(255,255,255,.9)", 1044);
   },
-  // a record coming out of its sleeve
   (g, c, it, n, o) => {
     grad(g, hsl(c.hue + 12, 52, 30), hsl(c.hue, 58, 15));
-    g.save(); g.translate(700, 385); g.fillStyle = "#0c0c10"; g.shadowColor = "rgba(0,0,0,.5)"; g.shadowBlur = 40; g.beginPath(); g.arc(0, 0, 285, 0, 7); g.fill(); g.shadowColor = "transparent";
-    g.strokeStyle = "rgba(255,255,255,.09)"; g.lineWidth = 2; for (let r = 120; r < 280; r += 14) { g.beginPath(); g.arc(0, 0, r, 0, 7); g.stroke(); }
-    g.beginPath(); g.arc(0, 0, 98, 0, 7); g.clip(); g.drawImage(c.img, -98, -98, 196, 196); g.restore();
-    art(g, c.img, 95, 90, 590, { r: 8 });
-    text(g, it.line, 540, 750, 960, 320, o.font, 90, "#fff6e6"); text(g, it.name, 540, 1100, 900, 84, "Montserrat Bold", 50, hsl(c.hue + 30, 90, 74)); dots(g, n, o.n, "#fff6e6", "rgba(255,246,230,.35)"); foot(g, "rgba(255,246,230,.85)");
+    g.save(); g.translate(690, 300); g.fillStyle = "#0c0c10"; g.shadowColor = "rgba(0,0,0,.5)"; g.shadowBlur = 40; g.beginPath(); g.arc(0, 0, 242, 0, 7); g.fill(); g.shadowColor = "transparent";
+    g.strokeStyle = "rgba(255,255,255,.09)"; g.lineWidth = 2; for (let r = 104; r < 238; r += 13) { g.beginPath(); g.arc(0, 0, r, 0, 7); g.stroke(); }
+    g.beginPath(); g.arc(0, 0, 84, 0, 7); g.clip(); g.drawImage(c.img, -84, -84, 168, 168); g.restore();
+    art(g, c.img, 150, 50, 500, { r: 8 }); text(g, it.line, 540, 590, 970, 300, o.font, 92, "#fff6e6"); text(g, it.name, 540, 905, 900, 84, "Montserrat Bold", 52, hsl(c.hue + 30, 90, 74)); foot(g, "rgba(255,246,230,.85)", 1044);
   },
-  // a player on a phone
   (g, c, it, n, o) => {
-    grad(g, hsl(c.hue, 45, 80), hsl(c.hue + 30, 55, 66)); g.save(); g.shadowColor = "rgba(0,0,0,.35)"; g.shadowBlur = 60; g.shadowOffsetY = 20; g.fillStyle = hsl(c.hue, 40, 11); rr(g, 110, 60, 860, 1170, 60); g.fill(); g.restore();
-    art(g, c.img, 260, 110, 560, { r: 30 }); text(g, it.name, 540, 690, 760, 76, "Montserrat Bold", 48, hsl(c.hue, 85, 78));
-    text(g, it.line, 540, 775, 780, 270, o.font, 76, "#fff");
-    g.fillStyle = "rgba(255,255,255,.25)"; rr(g, 190, 1072, 700, 10, 5); g.fill(); g.fillStyle = "#fff"; rr(g, 190, 1072, 700 * (n + 0.6) / o.n, 10, 5); g.fill(); g.beginPath(); g.arc(190 + 700 * (n + 0.6) / o.n, 1077, 15, 0, 7); g.fill();
-    g.beginPath(); g.arc(540, 1154, 46, 0, 7); g.fill(); g.fillStyle = hsl(c.hue, 40, 11); rr(g, 520, 1132, 13, 44, 4); g.fill(); rr(g, 547, 1132, 13, 44, 4); g.fill();
-    g.fillStyle = "#fff"; for (const [x, d] of [[390, -1], [690, 1]]) { g.beginPath(); g.moveTo(x - 18 * d, 1130); g.lineTo(x + 18 * d, 1154); g.lineTo(x - 18 * d, 1178); g.fill(); rr(g, x + (d > 0 ? 18 : -24), 1130, 6, 48, 2); g.fill(); }
-    foot(g, hsl(c.hue, 55, 16), 1300);
+    grad(g, hsl(c.hue, 45, 80), hsl(c.hue + 30, 55, 66)); g.save(); g.shadowColor = "rgba(0,0,0,.35)"; g.shadowBlur = 50; g.shadowOffsetY = 16; g.fillStyle = hsl(c.hue, 40, 11); rr(g, 90, 36, 900, 955, 56); g.fill(); g.restore();
+    art(g, c.img, 320, 70, 440, { r: 28 }); text(g, it.name, 540, 530, 800, 76, "Montserrat Bold", 50, hsl(c.hue, 85, 78)); text(g, it.line, 540, 606, 830, 220, o.font, 80, "#fff");
+    const k = 180 + 720 * (n + 0.6) / o.n; g.fillStyle = "rgba(255,255,255,.25)"; rr(g, 180, 850, 720, 10, 5); g.fill(); g.fillStyle = "#fff"; rr(g, 180, 850, k - 180, 10, 5); g.fill(); g.beginPath(); g.arc(k, 855, 15, 0, 7); g.fill();
+    g.beginPath(); g.arc(540, 926, 42, 0, 7); g.fill(); g.fillStyle = hsl(c.hue, 40, 11); rr(g, 521, 906, 12, 40, 4); g.fill(); rr(g, 547, 906, 12, 40, 4); g.fill();
+    foot(g, hsl(c.hue, 55, 16), 1048);
   },
 ];
-
-/** First picture of a five-picture album. */
+/** First card of a feelings album. */
 function opening(g, cs, p, o) {
-  const h = cs[0].hue;
-  if (o.open === 0) { // covers spread like cards
-    grad(g, hsl(h, 50, 16), hsl(h - 22, 46, 32), hsl(h - 40, 58, 54));
-    text(g, p.title, 540, 90, 940, 330, o.font, 112, "#fff", { shadow: true });
-    cs.forEach((c, i) => art(g, c.img, 60 + i * 186, 500 + [40, 0, 0, 40][i], 400, { turn: [-10, -3, 4, 11][i] }));
-  } else if (o.open === 1) { // four covers as a window
-    grad(g, hsl(h, 50, 95), hsl(h + 25, 55, 86));
-    cs.forEach((c, i) => art(g, c.img, 135 + (i % 2) * 415, 70 + Math.floor(i / 2) * 415, 395, { r: 20, shadow: 0.25 }));
-    text(g, p.title, 540, 920, 960, 260, o.font, 100, hsl(h, 60, 15));
-  } else { // one big blurred light, covers in a row
-    blurred(g, cs[0].img, 0.5);
-    cs.forEach((c, i) => art(g, c.img, 60 + i * 246, 120, 222, { r: 18 }));
-    text(g, p.title, 540, 400, 940, 600, o.font, 140, "#fff", { shadow: true });
-  }
-  const light = o.open === 1;
-  text(g, p.cta || "swipe", 540, 1160, 900, 80, "Montserrat Bold", 48, light ? hsl(h, 70, 32) : "#ffe2a0", { shadow: !light });
-  foot(g, light ? hsl(h, 50, 25) : "rgba(255,255,255,.85)");
+  const h = cs[0].hue, light = o.open === 1;
+  if (o.open === 0) { grad(g, hsl(h, 50, 16), hsl(h - 22, 46, 32), hsl(h - 40, 58, 54)); text(g, p.title, 540, 40, 960, 300, o.font, 116, "#fff", { shadow: true }); cs.forEach((c, i) => art(g, c.img, 70 + i * 186, 400 + [36, 0, 0, 36][i], 380, { turn: [-10, -3, 4, 11][i] })); }
+  else if (light) { grad(g, hsl(h, 50, 95), hsl(h + 25, 55, 86)); cs.forEach((c, i) => art(g, c.img, 218 + (i % 2) * 330, 36 + Math.floor(i / 2) * 330, 314, { r: 18, shadow: 0.25 })); text(g, p.title, 540, 695, 980, 215, o.font, 96, hsl(h, 60, 15)); }
+  else { blurred(g, cs[0].img, 0.5); cs.forEach((c, i) => art(g, c.img, 60 + i * 246, 60, 222, { r: 18 })); text(g, p.title, 540, 310, 960, 540, o.font, 144, "#fff", { shadow: true }); }
+  text(g, `${p.cta || "swipe"}  →`, 540, light ? 912 : 890, 960, 84, "Montserrat Bold", 50, light ? hsl(h, 70, 32) : "#ffe2a0", { shadow: !light });
+  foot(g, light ? hsl(h, 50, 25) : "rgba(255,255,255,.85)", 1048);
 }
 
 /** Four songs with numbers in one picture. */
@@ -164,19 +144,28 @@ function list(g, cs, p, o) {
   text(g, p.cta, 540, 1206, 960, 60, "Montserrat Bold", 40, ink); foot(g, light ? hsl(h, 50, 25) : "rgba(255,255,255,.85)", 1316);
 }
 
-/** All the pictures (JPEG) of a post: 5 for "album" and "song", 1 for "vote" and "list". */
+/** The cards of a Facebook carousel (same order as the pictures): every card opens its song on the site. */
+export function carouselOf(p) {
+  if (p.type !== "album" && p.type !== "song") return null;
+  const home = "https://kimosounds.com", song = (it) => ({ link: `${home}/songs/${it.k}/`, name: it.name, description: "Listen on kimosounds.com" });
+  const first = p.type === "album" ? [{ link: p.link ?? `${home}/`, name: p.title.replace(/^./, (x) => x.toUpperCase()), description: "kimosounds.com" }] : [];
+  return { carouselCards: [...first, ...p.items.map(song)], carouselLink: p.type === "album" ? p.link ?? `${home}/` : song(p.items[0]).link };
+}
+
+/** All the pictures (JPEG) of a post: 5 squares for "album" and "song", 1 for "vote" and "list". */
 export async function renderSongs(p, seed) {
   setup();
   const r = rng(seed), any = (n) => Math.floor(r() * n);
-  const o = { look: p.look ?? any(LOOKS.length), open: any(3), vote: any(3), list: any(3), font: FONT[any(FONT.length)], ...(p.opt ?? {}) };
+  const o = { look: p.look ?? any(SQUARE.length), open: any(3), vote: any(3), list: any(3), font: FONT[any(FONT.length)], ...(p.opt ?? {}) };
   const cs = []; for (const it of p.items) cs.push(await cover(it.k));
+  H = carouselOf(p) ? 1080 : 1350;
   const out = [], page = async (f) => { const [c, g] = sheet(); f(g); out.push(await c.encode("jpeg", 92)); };
   if (p.type === "vote") await page((g) => vote(g, cs, p, o));
   else if (p.type === "list") await page((g) => list(g, cs, p, o));
   else if (p.type === "album") {
     await page((g) => opening(g, cs, p, o));
-    for (let i = 0; i < cs.length; i++) await page((g) => LOOKS[o.look](g, cs[i], p.items[i], i, { ...o, n: cs.length }));
-  } else for (let i = 0; i < cs.length; i++) await page((g) => LOOKS[(o.look + i) % LOOKS.length](g, cs[i], p.items[i], i, { ...o, n: cs.length }));
+    for (let i = 0; i < cs.length; i++) await page((g) => SQUARE[o.look](g, cs[i], p.items[i], i, { ...o, n: cs.length }));
+  } else for (let i = 0; i < cs.length; i++) await page((g) => SQUARE[(o.look + i) % SQUARE.length](g, cs[i], p.items[i], i, { ...o, n: cs.length }));
   return out;
 }
 

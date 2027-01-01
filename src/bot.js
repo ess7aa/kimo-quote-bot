@@ -10,7 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import Anthropic from "@anthropic-ai/sdk";
 import { DESIGN_NAMES } from "./designs.js";
-import { SITE, renderSongs, siteSongs, songPage } from "./songs.js";
+import { SITE, carouselOf, renderSongs, siteSongs, songPage } from "./songs.js";
 import { renderCard } from "./render.js";
 import { SCENES, FIELDS } from "./scenes.js";
 import { invent } from "./invent.js";
@@ -98,7 +98,7 @@ function libFree() {
   return fs.existsSync(LIBRARY) ? fs.readdirSync(LIBRARY).filter((f) => f.endsWith(".bin")).map((f) => f.slice(0, -4)).filter((id) => !busy.has(id)) : [];
 }
 // the file name starts with the group: library/<group>-<id>.bin (the first ones have no group)
-const GROUPS = { morning: "🌅 صباح", music: "🎵 موسيقى", nature: "🌿 طبيعة وسفر", evening: "🏠 بيت ومساء", mix: "✨ منوّعة" };
+const GROUPS = { morning: "🌅 صباح", music: "🎵 موسيقى", nature: "🌿 طبيعة وسفر", evening: "🏠 بيت ومساء", mix: "✨ منوّعة", new: "🆕 جديدة" };
 const groupOf = (id) => (id.includes("-") ? id.split("-")[0] : "mix");
 function libText() {
   const n = {}, ids = libFree();
@@ -182,6 +182,30 @@ async function songFromSite(k, isNew) {
   if (picks.length < 5) return null;
   return { id: `site-${k}`, type: "song", title, ar: isNew ? "أغنية جديدة من موقعك" : "أغنية واحدة وخمس جمل", caption: out.caption.trim(), cta: "", items: picks.map((p) => ({ k, name: title, line: lines[p.n - 1], ar: p.ar.trim() })) };
 }
+/** The ready posts are finished: Claude chooses a theme, songs and lines; the words still come from the site. */
+async function inventSongPost(type, file) {
+  const want = type === "list" ? 5 : 4, old = new Set([...file.posts.flatMap((p) => p.items.map((i) => i.line)), ...(state.songLines ?? [])].map((l) => l.replace(/\n/g, " ").toLowerCase()));
+  const songs = [];
+  for (const k of (await siteSongs()).sort(() => Math.random() - 0.5).slice(0, 26)) {
+    const s = await songPage(k).catch(() => null);
+    const lines = [...new Set(s?.lyrics ?? [])].filter((l) => l.length >= 14 && l.length <= 52 && ![...old].some((o) => o.includes(l.toLowerCase()))).slice(0, 24);
+    if (lines.length > 3) songs.push({ k, title: s.title, lines });
+  }
+  const str = { type: "string" }, int = { type: "integer" };
+  const schema = { type: "object", additionalProperties: false, required: ["title", "ar", "caption", "cta", "picks"], properties: { title: str, ar: str, caption: str, cta: str, picks: { type: "array", items: { type: "object", additionalProperties: false, required: ["song", "line", "ar"], properties: { song: int, line: int, ar: str } } } } };
+  const about = { album: 'an album for one feeling or moment. "title": "songs for ..." in lower case, at most 6 words; "cta": a question of 3 to 5 words', vote: 'a picture where people choose between 4 lines. "title": a question of 3 to 6 words in lower case that every line answers; "cta": empty', list: 'a playlist for one moment of the day or of life. "title": "songs for ..." in lower case, at most 6 words; "cta": "save it for ..." with 1 emoji' }[type];
+  const titles = [...file.posts.map((p) => p.title), ...(state.songTitles ?? [])].join(" | ");
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const out = await ask(`You plan Facebook posts about the songs of Kimo Sounds, an independent Moroccan producer of deep house and afro house; most followers are over 40. Make ${about}. Choose ${want} different songs and for each the one line that is strong alone and fits the theme ("song" and "line" are the numbers, "ar" a natural Arabic translation for the artist). "ar" of the post: the title in Arabic. "caption": one short warm English sentence with 1 emoji, no hashtags or links.`,
+      `Titles already used (choose a clearly different theme): ${titles}\n\n${songs.map((s, i) => `SONG ${i + 1}: ${s.title}\n${s.lines.map((l, n) => `  ${n + 1}. ${l}`).join("\n")}`).join("\n")}`, schema);
+    const items = (out?.picks ?? []).filter((p, i, a) => songs[p.song - 1]?.lines[p.line - 1] && a.findIndex((x) => x.song === p.song) === i).slice(0, want)
+      .map((p) => ({ k: songs[p.song - 1].k, name: songs[p.song - 1].title, line: songs[p.song - 1].lines[p.line - 1], ar: p.ar.trim() }));
+    if (items.length < want || !out.title || out.title.length > 60) continue;
+    state.songLines = [...(state.songLines ?? []), ...items.map((i) => i.line)]; state.songTitles = [...(state.songTitles ?? []), out.title];
+    return { id: `auto-${crypto.randomBytes(4).toString("hex")}`, type, title: out.title.trim(), ar: out.ar.trim(), caption: out.caption.trim(), cta: out.cta.trim(), items };
+  }
+  return null;
+}
 async function nextSongPost(types, allowNew = true) {
   const file = songFile();
   state.songsUsed ??= [];
@@ -198,6 +222,7 @@ async function nextSongPost(types, allowNew = true) {
     } catch (e) { console.error(e.message); }
   }
   const mine = free.filter((p) => types.includes(p.type));
+  if (!mine.length) return inventSongPost(types.find((t) => t !== "song") ?? "album", file);
   // Sunday: one song and a playlist take turns
   return mine.find((p) => types.length < 2 || p.type !== state.lastSunday) ?? mine[0] ?? null;
 }
@@ -347,8 +372,6 @@ async function makeCard(at, opts = {}) {
   await sendCard(c);
   if (ready) {
     const left = libFree().length;
-    if (left <= 8 && !state.libWarned) { state.libWarned = true; save(); await say(`🗃 بقي ${left} تصاميم جاهزة فقط. بعدها أكتب وأصمم بنفسي.`).catch(() => {}); }
-    if (left > 8) state.libWarned = false;
   }
   return c;
 }
@@ -397,13 +420,83 @@ async function schedule(c, chosen) {
   for (const jpeg of c.song ? await renderSongs(c.song, c.seed) : [await picture(c)]) mediaItems.push({ type: "image", url: await uploadImage(jpeg) });
   const at = Math.max(chosen ?? c.at, NOW + 3 * MIN);
   const timing = at > NOW + 5 * MIN ? { scheduledFor: new Date(at).toISOString() } : { publishNow: true };
-  const body = { content: c.caption, mediaItems, timezone: TZ, ...timing, platforms: [{ platform: "facebook", accountId }] };
-  let r = await zfetch("POST", `${ZERNIO_V2}/posts`, body, `kimo-quote-${c.id}`);
-  if (r.status >= 300 && v2Missing(r.status)) r = await zfetch("POST", `${ZERNIO}/posts`, body, `kimo-quote-${c.id}`);
+  // five song pictures: a real carousel (swipe, every card opens its song)
+  const cards = c.song && !c.noCarousel ? carouselOf(c.song) : null;
+  const body = (field) => ({ content: c.caption, mediaItems, timezone: TZ, ...timing, platforms: [{ platform: "facebook", accountId, ...(cards ? { [field]: cards } : {}) }] });
+  const idem = `kimo-quote-${c.id}${c.tries ? `-${c.tries}` : ""}`;
+  let r = await zfetch("POST", `${ZERNIO_V2}/posts`, body("platformOptions"), idem);
+  if (r.status >= 300 && v2Missing(r.status)) r = await zfetch("POST", `${ZERNIO}/posts`, body("platformSpecificData"), idem);
   if (r.status >= 300) throw zErr(r);
   const p = r.data.post ?? r.data.data ?? r.data;
   c.zernioId = p?.id ?? p?._id;
   c.postAt = timing.publishNow ? NOW : at;
+}
+
+/** A few minutes after the time of a post: is it really on Facebook? */
+async function checkPosts() {
+  for (const c of state.cards) {
+    if (c.status !== "scheduled" || c.checked || !c.zernioId || NOW < c.postAt + 8 * MIN) continue;
+    let r = await zfetch("GET", `${ZERNIO_V2}/posts/${encodeURIComponent(c.zernioId)}`);
+    if (r.status >= 300) r = await zfetch("GET", `${ZERNIO}/posts/${encodeURIComponent(c.zernioId)}`);
+    const p = r.data.post ?? r.data.data ?? r.data, on = (p.platforms ?? [])[0] ?? {}, st = r.status < 300 ? p.status : "";
+    if (st === "published" || NOW > c.postAt + 3 * HOUR) { c.checked = true; save(); continue; }
+    if (st !== "failed") continue;
+    const why = [on.errorMessage, on.error?.message, on.error, p.error?.message, p.error].find((x) => typeof x === "string") ?? "";
+    c.tries = (c.tries ?? 0) + 1; save();
+    if (c.song && !c.noCarousel && carouselOf(c.song)) {
+      c.noCarousel = true;
+      try { await schedule(c, NOW); save(); await say(`⚠️ رفض فيسبوك الكاروسيل، فنشرت نفس الصور كألبوم عادي.\n${why}`.trim()); continue; } catch (e) { console.error(e.message); }
+    }
+    c.status = "pending"; delete c.auto; delete c.zernioId; save();
+    await say(`⚠️ لم يُنشر هذا المنشور على فيسبوك. ${why}\nاضغط ✅ للمحاولة مرة أخرى 👇`);
+    await sendCard(c);
+  }
+}
+
+// ───────── new designs when the ready ones are nearly finished ─────────
+const LOW = 30, BATCH = 30; // about a week of pictures
+const PRICE = 0.1;          // dollars for one design (writing, drawing and one look at the result)
+const refillButtons = { reply_markup: { inline_keyboard: [[{ text: `✅ أنشئ ${BATCH} تصميماً (≈ ${Math.round(BATCH * PRICE)} دولار)`, callback_data: `refill:${BATCH}` }], [{ text: "10 فقط (≈ 1 دولار)", callback_data: "refill:10" }, { text: "⏳ ذكّرني لاحقاً", callback_data: "refill:0" }]] } };
+const refillText = () => `🔔 تذكير: بقي ${libFree().length} تصميماً جاهزاً فقط، أي حوالي ${Math.max(1, Math.round(libFree().length / 3.6))} أيام.\n\nاضغط الزر وأصنع لك تصاميم جديدة تلقائياً، ثم أرسل لك صورها.\nأو اطلب من Claude دفعة جديدة كما فعلنا من قبل.\n\nإن لم تضغط فلن يتوقف النشر: أستعمل الأشكال البسيطة.`;
+async function remind() {
+  const left = libFree().length, hour = hhmm(NOW);
+  if (left > LOW || state.refill?.left || hour < "10:00" || hour > "21:00" || NOW < (state.remindAt ?? 0)) return;
+  state.remindAt = NOW + 3 * 24 * HOUR; save();
+  await say(refillText(), refillButtons);
+}
+/** Two designs in every run until the batch is ready: the messages are still answered in between. */
+async function refill() {
+  const job = state.refill;
+  if (!job?.left || !fs.existsSync(PUB_FILE)) return;
+  const themes = [...THEMES].sort(() => Math.random() - 0.5), pub = fs.readFileSync(PUB_FILE, "utf8").trim();
+  const done = await Promise.allSettled(themes.slice(0, Math.min(2, job.left)).map((idea) => invent(ask, { idea, used: usedList(), designs: [...ALL_DESIGNS, ...state.concepts.slice(-80)] })));
+  for (const d of done) {
+    if (d.status === "rejected") { console.error(d.reason?.message); job.fails = (job.fails ?? 0) + 1; continue; }
+    const q = d.value, id = `new-${crypto.randomBytes(5).toString("hex")}`;
+    fs.mkdirSync(LIBRARY, { recursive: true });
+    fs.writeFileSync(libFile(id), seal(pub, { svg: q.svg, text: q.text, ar: q.ar, caption: q.caption }));
+    state.concepts.push(q.concept); job.ids.push(id); job.left--;
+  }
+  save();
+  if (job.fails >= 6 && job.left) { await say(`⚠️ توقفت عن صنع التصاميم بعد ${job.ids.length}: ${done.find((d) => d.reason)?.reason.message ?? "خطأ"}\nتأكد من رصيد Claude API ثم أرسل /refill`); job.left = 0; }
+  // every 10 designs (and at the end): their pictures in one album
+  while (job.ids.length - (job.shown ?? 0) >= 10 || (!job.left && job.ids.length > (job.shown ?? 0))) {
+    const ids = job.ids.slice(job.shown ?? 0, (job.shown ?? 0) + 10), form = new FormData(), pics = [];
+    for (const id of ids) { const d = libRead(id); if (d) pics.push(await renderCard({ svg: d.svg }, 720, 900)); }
+    job.shown = (job.shown ?? 0) + ids.length; save();
+    if (!pics.length) continue;
+    form.append("chat_id", CHAT);
+    if (pics.length > 1) { form.append("media", JSON.stringify(pics.map((_, i) => ({ type: "photo", media: `attach://p${i}`, ...(i ? {} : { caption: `🎨 تصاميم جديدة جاهزة: ${job.shown} من ${job.ids.length + job.left}` }) })))); pics.forEach((b, i) => form.append(`p${i}`, new Blob([b], { type: "image/jpeg" }), `${i}.jpg`)); }
+    else form.append("photo", new Blob([pics[0]], { type: "image/jpeg" }), "0.jpg");
+    await tg(pics.length > 1 ? "sendMediaGroup" : "sendPhoto", null, form).catch((e) => console.error(e.message));
+  }
+  if (!job.left) { const n = job.ids.length; delete state.refill; save(); if (n) await say(`✅ انتهيت: ${n} تصميماً جديداً في المكتبة.\n${libText()}`); }
+}
+async function startRefill(n) {
+  if (!n) { state.remindAt = NOW + 2 * 24 * HOUR; save(); return say("⏳ حسناً، أذكّرك بعد يومين."); }
+  if (state.refill?.left) return say(`🎨 أعمل على الدفعة الآن: بقي ${state.refill.left}.`);
+  state.refill = { left: n, ids: [] }; save();
+  return say(`🎨 بدأت صنع ${n} تصميماً. أصنع اثنين كل 10 دقائق تقريباً، وأرسل لك صورها كل 10 تصاميم.`);
 }
 
 // ───────── buttons pressed ─────────
@@ -432,6 +525,11 @@ async function onButton(q) {
   if (act === "pick") {
     await tg("answerCallbackQuery", { callback_query_id: q.id, text: "البطاقة في الطريق ✍️" }).catch(() => {});
     return makeCard(nextSlot(), { design: id });
+  }
+  if (act === "refill") {
+    await tg("answerCallbackQuery", { callback_query_id: q.id }).catch(() => {});
+    if (q.message?.message_id) await tg("editMessageReplyMarkup", { chat_id: CHAT, message_id: q.message.message_id, reply_markup: { inline_keyboard: [] } }).catch(() => {});
+    return startRefill([10, BATCH].includes(Number(id)) ? Number(id) : 0);
   }
   const c = state.cards.find((x) => x.id === id);
   const answer = (text) => tg("answerCallbackQuery", { callback_query_id: q.id, text }).catch(() => {});
@@ -517,6 +615,7 @@ async function onMessage(m) {
     if (!rest) return say("اكتب الموضوع بعد الأمر، مثلاً:\n/idea الاشتياق للبيت");
     return void await makeCard(nextSlot(), { idea: rest.slice(0, 300) });
   }
+  if (cmd === "refill") return state.refill?.left ? startRefill(1) : say(`🗃 عندك ${libFree().length} تصميماً جاهزاً. كم أصنع؟`, refillButtons);
   if (cmd === "songs") {
     const kinds = ["album", "vote", "list", "song"].sort(() => Math.random() - 0.5);
     for (const k of kinds) if (await makeSongs(nextSlot(), [k])) return;
@@ -643,8 +742,11 @@ async function main() {
     }
   }
 
+  await checkPosts().catch((e) => console.error(e.message));
   // posted: the ready design is not needed any more
-  for (const c of state.cards) if (c.lib && c.status === "scheduled" && NOW > c.postAt + 10 * MIN) libDrop(c);
+  for (const c of state.cards) if (c.lib && c.status === "scheduled" && c.checked) libDrop(c);
+  if (!state.paused) await remind().catch((e) => console.error(e.message));
+  await refill().catch((e) => console.error(e));
 
   // keep the file small: days and cards of the last 10 days (the quotes stay in history forever)
   const old = NOW - 10 * 24 * HOUR;

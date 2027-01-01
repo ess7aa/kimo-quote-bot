@@ -18,3 +18,8 @@ Look at the designs: `npm ci && npm run preview` (pictures in `preview/`).
 
 ## Song posts
 Tuesday, Friday and Sunday, the first evening post is about his own songs: an album of 5 pictures for a feeling, a "which line is you?" picture, one song in 5 pictures, or a playlist. The covers come from kimosounds.com, the ready posts are sealed in `data/songs.bin`, and every line is word for word from the lyrics on the site. A song that is new on the site gets its own post on the next Sunday. `/songs` makes one right away. They always need a yes in Telegram.
+
+The five-picture posts go to Facebook as a real carousel: square cards to swipe, each opening its song page. If Facebook refuses one, the same pictures are posted as an album. A few minutes after every post the bot checks that it is really published.
+
+## Running out
+When about a week of ready designs is left, Telegram sends a reminder with a button; one press (or `/refill`) makes 10 or 30 new designs, two in every run, and shows them. Song posts need nothing: when the ready ones are finished, Claude picks the theme, songs and lines from the site.
