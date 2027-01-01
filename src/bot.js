@@ -744,6 +744,10 @@ async function main() {
   // cards made before the hashtag rule: same text, hashtags about the picture
   for (const c of state.cards) if (c.status === "pending" && /#\w*house\b/i.test(c.caption ?? "")) c.caption = c.song ? `${c.song.caption}\n\n${songTags(c.song)}` : retag(c.caption, plain(c.text));
   await handle(updates);
+  if (env("BOT_TASK") === "plan") { // read only: times and states, no texts (this log is public)
+    for (const [k, v] of Object.entries(state.days).slice(-5)) console.log(`Plan ${k}: ${v.map(hhmm).join(" ")}`);
+    for (const c of state.cards.slice(-14)) console.log(`Card ${dayKey(c.at)} ${hhmm(c.at)} ${c.status} ${c.song?.type ?? (c.lib ? groupOf(c.lib) : c.design)} made ${dayKey(c.created)} ${hhmm(c.created)} post ${c.postAt ? `${dayKey(c.postAt)} ${hhmm(c.postAt)}` : "-"}${c.auto ? " auto" : ""}${c.checked ? " checked" : ""}`);
+  }
   if (["preview", "trial"].includes(env("BOT_TASK"))) await previewCarousel(env("BOT_TASK") === "trial").catch((e) => { console.error(e.message); return say(`⚠️ ${e.message}`); });
 
   // the morning posts are now between 6 and 10, two hours apart or more
