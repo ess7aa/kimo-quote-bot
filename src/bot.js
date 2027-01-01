@@ -432,6 +432,30 @@ async function schedule(c, chosen) {
   c.postAt = timing.publishNow ? NOW : at;
 }
 
+/** A carousel the public cannot see: a Facebook draft. Should the draft setting ever be ignored, the country limit still hides it. */
+async function previewCarousel() {
+  const p = songFile().posts.find((x) => x.type === "song"), accountId = await facebookAccount(), mediaItems = [];
+  for (const jpeg of await renderSongs(p, 5)) mediaItems.push({ type: "image", url: await uploadImage(jpeg) });
+  const options = { ...carouselOf(p), draft: true, geoRestriction: { countries: ["VA"] } };
+  const body = (field) => ({ content: `TEST · ${p.caption}`, mediaItems, timezone: TZ, publishNow: true, platforms: [{ platform: "facebook", accountId, [field]: options }] });
+  const idem = `kimo-preview-${NOW}`;
+  let r = await zfetch("POST", `${ZERNIO_V2}/posts`, body("platformOptions"), idem), via = "v2";
+  console.log(`Preview v2: ${r.status} ${r.status >= 300 ? zErr(r).message : ""}`);
+  if (r.status >= 300 && v2Missing(r.status)) { via = "v1"; r = await zfetch("POST", `${ZERNIO}/posts`, body("platformSpecificData"), idem); console.log(`Preview v1: ${r.status} ${r.status >= 300 ? zErr(r).message : ""}`); }
+  if (r.status >= 300) throw zErr(r);
+  let post = r.data.post ?? r.data.data ?? r.data;
+  const id = post.id ?? post._id, state1 = () => (post.platforms ?? [])[0] ?? {};
+  for (let i = 0; i < 12 && !["published", "failed"].includes(post.status); i++) {
+    await new Promise((ok) => setTimeout(ok, Number(env("BOT_POLL")) || 8000));
+    const g = await zfetch("GET", `${via === "v2" ? ZERNIO_V2 : ZERNIO}/posts/${encodeURIComponent(id)}`);
+    if (g.status < 300) post = g.data.post ?? g.data.data ?? g.data;
+  }
+  const on = state1(), why = [on.errorMessage, on.error?.message, on.error].find((x) => typeof x === "string") ?? "";
+  console.log(`Preview result: ${post.status} ${why}`, "warnings:", JSON.stringify(r.data.warnings ?? post.warnings ?? []).slice(0, 400), "fields:", Object.keys(on).join(","));
+  if (post.status === "failed") return say(`⚠️ لم يقبل فيسبوك المسودة: ${why}`);
+  const link = on.platformPostUrl ?? on.url ?? "";
+  await say(`👁 أرسلت كاروسيل تجريبياً إلى صفحتك كمسودة (الحالة: ${post.status}).\n\nلتراه:\n1. افتح تطبيق Meta Business Suite\n2. اضغط «المحتوى»\n3. اختر «المسودات»\n\nلا تضغط «نشر»، واحذفه بعد أن تراه.${link ? `\n\n${link}` : ""}`, { link_preview_options: { is_disabled: true } });
+}
 /** A few minutes after the time of a post: is it really on Facebook? */
 async function checkPosts() {
   for (const c of state.cards) {
@@ -615,6 +639,7 @@ async function onMessage(m) {
     if (!rest) return say("اكتب الموضوع بعد الأمر، مثلاً:\n/idea الاشتياق للبيت");
     return void await makeCard(nextSlot(), { idea: rest.slice(0, 300) });
   }
+  if (cmd === "preview") return previewCarousel();
   if (cmd === "refill") return state.refill?.left ? startRefill(1) : say(`🗃 عندك ${libFree().length} تصميماً جاهزاً. كم أصنع؟`, refillButtons);
   if (cmd === "songs") {
     const kinds = ["album", "vote", "list", "song"].sort(() => Math.random() - 0.5);
@@ -698,6 +723,7 @@ async function main() {
   if (!state.siteOk) { const r = await fetch(`${SITE}/c/rise-slow-l.webp`).catch((e) => ({ status: e.message })); console.log(`Covers on the site: ${r.status}`); if (r.status === 200) { state.siteOk = true; save(); } }
   await setMenu().catch((e) => console.error(e.message));
   await handle(updates);
+  if (env("BOT_TASK") === "preview") await previewCarousel().catch((e) => { console.error(e.message); return say(`⚠️ ${e.message}`); });
 
   // the morning posts are now between 6 and 10, two hours apart or more
   if (state.plan !== 3) {

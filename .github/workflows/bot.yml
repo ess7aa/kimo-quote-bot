@@ -3,6 +3,10 @@ on:
   schedule:
     - cron: "3,8,13,18,23,28,33,38,43,48,53,58 * * * *"
   workflow_dispatch:
+    inputs:
+      task:
+        description: preview = send a carousel to Facebook as a draft
+        default: ""
 permissions:
   contents: write
 concurrency:
@@ -31,6 +35,7 @@ jobs:
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
           ZERNIO_API_KEY: ${{ secrets.ZERNIO_API_KEY }}
           CLAUDE_MODEL: ${{ vars.CLAUDE_MODEL }}
+          BOT_TASK: ${{ inputs.task }}
       - name: Save what the bot remembers
         if: always()
         run: |
