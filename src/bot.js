@@ -433,10 +433,10 @@ async function schedule(c, chosen) {
 }
 
 /** A carousel the public cannot see: a Facebook draft. Should the draft setting ever be ignored, the country limit still hides it. */
-async function previewCarousel() {
+async function previewCarousel(trial = false) { // trial: really published, but only for one very small country
   const p = songFile().posts.find((x) => x.type === "song"), accountId = await facebookAccount(), mediaItems = [];
   for (const jpeg of await renderSongs(p, 5)) mediaItems.push({ type: "image", url: await uploadImage(jpeg) });
-  const options = { ...carouselOf(p), draft: true, geoRestriction: { countries: ["VA"] } };
+  const options = { ...carouselOf(p), ...(trial ? {} : { draft: true }), geoRestriction: { countries: ["VA"] } };
   const body = (field) => ({ content: `TEST · ${p.caption}`, mediaItems, timezone: TZ, publishNow: true, platforms: [{ platform: "facebook", accountId, [field]: options }] });
   const idem = `kimo-preview-${NOW}`;
   let r = await zfetch("POST", `${ZERNIO_V2}/posts`, body("platformOptions"), idem), via = "v2";
@@ -452,8 +452,9 @@ async function previewCarousel() {
   }
   const on = state1(), why = [on.errorMessage, on.error?.message, on.error].find((x) => typeof x === "string") ?? "";
   console.log(`Preview result: ${post.status} ${why}`, "warnings:", JSON.stringify(r.data.warnings ?? post.warnings ?? []).slice(0, 400), "fields:", Object.keys(on).join(","));
-  if (post.status === "failed") return say(`⚠️ لم يقبل فيسبوك المسودة: ${why}`);
+  if (post.status === "failed") return say(`⚠️ لم يقبل فيسبوك المنشور التجريبي: ${why}`);
   const link = on.platformPostUrl ?? on.url ?? "";
+  if (trial) return say(`👁 الكاروسيل التجريبي منشور الآن، لكن للفاتيكان فقط.\n\n1. افتح الرابط وأنت داخل بحساب يدير الصفحة\n2. اسحب البطاقات إلى اليسار\n3. خذ صورة للشاشة، ثم احذف المنشور\n\n${link || "لم يصلني رابط. ابحث عنه في صفحتك، يبدأ بكلمة TEST"}`, { link_preview_options: { is_disabled: true } });
   await say(`👁 أرسلت كاروسيل تجريبياً إلى صفحتك كمسودة (الحالة: ${post.status}).\n\nلتراه:\n1. افتح تطبيق Meta Business Suite\n2. اضغط «المحتوى»\n3. اختر «المسودات»\n\nلا تضغط «نشر»، واحذفه بعد أن تراه.${link ? `\n\n${link}` : ""}`, { link_preview_options: { is_disabled: true } });
 }
 /** A few minutes after the time of a post: is it really on Facebook? */
@@ -723,16 +724,7 @@ async function main() {
   if (!state.siteOk) { const r = await fetch(`${SITE}/c/rise-slow-l.webp`).catch((e) => ({ status: e.message })); console.log(`Covers on the site: ${r.status}`); if (r.status === 200) { state.siteOk = true; save(); } }
   await setMenu().catch((e) => console.error(e.message));
   await handle(updates);
-  if (env("BOT_TASK") === "inspect") { // read only; this log is public: no ids, names or links
-    for (const base of [ZERNIO_V2, ZERNIO]) {
-      const r = await zfetch("GET", `${base}/posts?limit=100`), list = Object.values(r.data ?? {}).find(Array.isArray) ?? [];
-      console.log(`Inspect list: keys ${Object.keys(r.data ?? {})} count ${list.length} newest ${list.map((x) => x.createdAt).sort().at(-1)} fields ${Object.keys(list[0] ?? {})}`);
-      const p = (Array.isArray(list) ? list : []).find((x) => JSON.stringify(x).includes("TEST ·")), on = p?.platforms?.[0] ?? {}, o = on.platformOptions ?? on.platformSpecificData ?? {};
-      console.log(`Inspect ${base.slice(-2)}: ${r.status} found ${!!p} status ${p?.status} media ${p?.mediaItems?.length} types ${(p?.mediaItems ?? []).map((m) => m.type)} options ${Object.keys(o)} cards ${o.carouselCards?.length} draft ${o.draft} link ${String(on.platformPostUrl ?? "none").replace(/\d{4,}/g, "N")} error ${JSON.stringify(on.error ?? on.errorMessage ?? null)?.slice(0, 200)}`);
-      if (base === ZERNIO_V2 && p) { const m = await fetch(p.mediaItems?.[0]?.url ?? "").catch((e) => ({ status: e.message })); console.log(`Inspect picture: ${m.status} ${m.headers?.get("content-type")}`); }
-    }
-  }
-  if (env("BOT_TASK") === "preview") await previewCarousel().catch((e) => { console.error(e.message); return say(`⚠️ ${e.message}`); });
+  if (["preview", "trial"].includes(env("BOT_TASK"))) await previewCarousel(env("BOT_TASK") === "trial").catch((e) => { console.error(e.message); return say(`⚠️ ${e.message}`); });
 
   // the morning posts are now between 6 and 10, two hours apart or more
   if (state.plan !== 3) {

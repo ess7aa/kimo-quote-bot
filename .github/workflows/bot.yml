@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       task:
-        description: preview = send a carousel to Facebook as a draft
+        description: preview = a carousel as a Facebook draft, trial = published for one tiny country only
         default: ""
 permissions:
   contents: write
