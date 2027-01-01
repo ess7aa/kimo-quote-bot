@@ -15,7 +15,7 @@ Draw it as one complete SVG:
 - SVG does not wrap text: use one <text> per line. Average letter width as a share of the font size: Montserrat 0.6, Montserrat Bold 0.65, Playfair 0.52, Cormorant 0.43, Bebas Neue 0.4, Great Vibes 0.38, Space Mono 0.6; an emoji is 1.2. Check every line: it stays inside x 70 to 1010 and inside its own box, and lines never overlap.
 - Most followers are over 40: main words 80 px or more, all other words 42 px or more, strong contrast.
 - 1 to 4 emoji inside the text elements, where they add feeling.
-- "kimo sounds" appears once, small (30 to 36 px), written as a natural part of the concept (a stamp, a label, a street name...). Never a logo.
+- "kimo sounds" appears once, small (30 to 36 px), written as a natural part of the concept (a stamp, a label, a street name...). Never a logo. Never a website address or link anywhere in the picture.
 - Rich, polished work: depth, light, texture, a clear focal point, a confident palette.`;
 
 const WORDS = { concept: str, words: str, ar: str, caption: str, svg: str };

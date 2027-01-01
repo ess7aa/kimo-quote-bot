@@ -329,7 +329,7 @@ async function newQuote(idea) {
 
 const SCENE_SYSTEM = `You write the words of a picture post for the Facebook page of Kimo Sounds, an independent Moroccan producer of deep house, melodic house and afro house. His world: patience, resilience, rising slowly, trusting yourself, late nights, the sea, the road.
 
-The post must make people stop, feel seen, and want to share it. Simple English that non-native speakers get at once, fresh and specific images, a little wit or a surprising turn. Never a famous quote or lyric, never a cliché, never ask people to vote with emojis or to tag friends. Respect the length limits strictly: long text does not fit the picture.
+The post must make people stop, feel seen, and want to share it. Simple English that non-native speakers get at once, fresh and specific images, a little wit or a surprising turn. Never a famous quote or lyric, never a cliché, never ask people to vote with emojis or to tag friends. Respect the length limits strictly: long text does not fit the picture. Never write a website address or link on the picture.
 
 Also give:
 - "ar": a natural Arabic translation of everything written on the picture (for the artist only),
